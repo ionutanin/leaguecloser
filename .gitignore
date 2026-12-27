@@ -1,0 +1,11 @@
+# Build results, up to gigabytes
+/target/
+# Finished .exe files. They are published on the server, not kept in the history.
+/dist/
+# Notes that have nothing to do with this app
+/reports/
+/research_notes/
+# Private signing keys must never get into the repository
+*.key
+*.pfx
+*.pem

@@ -1,0 +1,6 @@
+# The same line endings on every PC, whatever Git is set to there
+* text=auto eol=lf
+*.png binary
+*.ico binary
+*.otf binary
+*.exe binary

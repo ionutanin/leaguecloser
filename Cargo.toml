@@ -1,0 +1,30 @@
+[package]
+name = "LeagueCloser"
+version = "1.6.0"
+edition = "2021"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["glow", "x11", "accesskit"] }
+serde_json = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+# Already part of egui. Used directly for the app icons.
+ab_glyph_rasterizer = "0.1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+  "Win32_Foundation", "Win32_System_Diagnostics_ToolHelp", "Win32_System_Threading",
+  "Win32_System_ProcessStatus", "Win32_System_Diagnostics_Debug", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_Security", "Win32_Security_Cryptography", "Win32_Networking_WinHttp", "Win32_Graphics_Gdi", "Wdk_Graphics_Direct3D", "Win32_System_SystemInformation", "Win32_System_Registry", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Storage_FileSystem" ] }
+
+[features]
+# Development only: lets a test copy run beside the installed one. Never release a build with this.
+side-by-side = []
+
+[build-dependencies]
+winresource = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
