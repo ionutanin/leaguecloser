@@ -50,10 +50,10 @@ pub struct State {
     painted: Instant,
     /// Something about the settings that went wrong.
     trouble: Option<&'static str>,
-    /// When the update check was last asked for.
-    looked: Option<Instant>,
+    /// The update thread knows that the window is open. From then on it looks by itself.
+    looked: bool,
 }
-impl State { pub fn new(trouble: Option<&'static str>) -> Self { State { page: None, history: false, selected: None, copied: None, copied_id: 0, confirm: Confirm::default(), grew: None, pending: HashMap::new(), backdrop: None, icons: Icons::default(), painted: Instant::now(), trouble, looked: None } } }
+impl State { pub fn new(trouble: Option<&'static str>) -> Self { State { page: None, history: false, selected: None, copied: None, copied_id: 0, confirm: Confirm::default(), grew: None, pending: HashMap::new(), backdrop: None, icons: Icons::default(), painted: Instant::now(), trouble, looked: false } } }
 
 /// Column positions, shared by the header and the rows so they always line up.
 struct Cols { name: f32, pid: f32, cpu: f32, mem: f32, end: f32 }
@@ -340,9 +340,13 @@ impl App {
         if Btn::new("all", &text).size(15.0).look(Look::Red).enabled(on || a.restarting).show(ui, Rect::from_min_size(pos2(r.right() - w, r.top()), vec2(w, 48.0))) { self.close(i, a); }
     }
 
-    fn new_version(&mut self, ui: &mut Ui) {
-        let (r, failed, busy) = match &*self.update.lock().unwrap() {
-            update::Status::None => return,
+    fn new_version(&mut self, ui: &mut Ui, tiny: bool) {
+        let status = self.update.lock().unwrap().clone();
+        let (r, failed, busy) = match &status {
+            update::Status::None => return self.check_row(ui, tiny, "", MUTED, false),
+            update::Status::Checking => return self.check_row(ui, tiny, "Checking…", MUTED, true),
+            update::Status::Newest(at) => return self.check_row(ui, tiny, &format!("Newest version, checked at {at}"), MUTED, false),
+            update::Status::Silent => return self.check_row(ui, tiny, "The update server did not answer", RED, false),
             update::Status::Ready(r) => (r.version.clone(), None, false),
             update::Status::Loading(r) => (r.version.clone(), None, true),
             update::Status::Failed(r, why) => (r.version.clone(), Some(*why), false),
@@ -352,6 +356,14 @@ impl App {
         let text = if busy { format!("Updating to {r}…") } else { format!("Update to {r}") };
         if Btn::new("update", &text).size(14.5).look(Look::New).enabled(!busy).show(ui, rect) { update::install_now(&self.update, &self.ask); }
         ui.add_space(4.0);
+    }
+    /// Shown while there is nothing to install. The smallest screens have no room for it.
+    fn check_row(&mut self, ui: &mut Ui, tiny: bool, text: &str, color: Color32, busy: bool) {
+        if tiny { return; }
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+        let btn = Rect::from_min_size(pos2(rect.right() - 160.0, rect.top()), vec2(160.0, 32.0));
+        clipped(ui, pos2(rect.left() + 4.0, rect.top() + 8.0), text, reg(12.5), color, btn.left() - rect.left() - 14.0);
+        if Btn::new("check updates", "Check for updates").size(13.0).enabled(!busy).show(ui, btn) { update::check_now(&self.update, &self.ask); }
     }
     /// Whatever went wrong, with a way out where there is one.
     fn problems(&mut self, ui: &mut Ui, v: &View, page: Option<usize>) {
@@ -460,10 +472,9 @@ impl eframe::App for App {
             // It may have been switched in Windows meanwhile.
             self.blocked = sys::autostart_blocked();
             let _ = self.tx.send(Cmd::Wake);
-            self.s.looked = None;
+            self.s.looked = false;
         }
-        // It decides itself whether it is time to ask the server again.
-        if !min && self.s.looked.is_none_or(|t| t.elapsed() > Duration::from_secs(3600)) { self.s.looked = Some(Instant::now()); let _ = self.ask.send(update::Ask::Look); }
+        if !min && !self.s.looked { self.s.looked = true; let _ = self.ask.send(update::Ask::Look); }
         // Hidden, this only runs so that eframe settles. Without content nothing can ask for another redraw, which would
         // keep a core busy (see `tray::settle`). The frame that handles X still draws, or the window would go blank first.
         if was_min && tray::hidden() { return; }
@@ -493,8 +504,8 @@ impl eframe::App for App {
             None => { self.home_head(ui, &v); if !tiny { ui.add_space(10.0); self.pc_cards(ui, &v, low); } }
             Some(i) => self.page_head(ui, &v, i, tiny),
         });
-        TopBottomPanel::bottom("foot").frame(bare().inner_margin(Margin { left: 20, right: 20, top: if page.is_some() { 10 } else { 0 }, bottom: if low { 12 } else { 20 } })).show_separator_line(false).show(ctx, |ui| match page {
-            None => { ui.set_width(ui.available_width()); self.problems(ui, &v, None); self.new_version(ui); }
+        TopBottomPanel::bottom("foot").frame(bare().inner_margin(Margin { left: 20, right: 20, top: if page.is_some() { 10 } else if tiny { 0 } else { 8 }, bottom: if low { 12 } else { 20 } })).show_separator_line(false).show(ctx, |ui| match page {
+            None => { ui.set_width(ui.available_width()); self.problems(ui, &v, None); self.new_version(ui, tiny); }
             Some(i) => self.page_foot(ui, &v, i, tiny),
         });
         CentralPanel::default().frame(bare().inner_margin(Margin { left: 20, right: 6, top: if page.is_some() { 0 } else { 2 }, bottom: 0 })).show(ctx, |ui| match page { None => self.cards(ui, &v), Some(i) => self.rows(ui, &v, i) });

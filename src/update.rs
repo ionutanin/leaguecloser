@@ -20,8 +20,8 @@ const FROM: &str = "http://127.0.0.1:8765/";
 #[cfg(feature = "side-by-side")]
 const KEY: &str = match option_env!("LC_TEST_KEY") { Some(k) => k, None => "" };
 
-const EVERY: Duration = Duration::from_secs(6 * 3600);
-const RETRY: Duration = Duration::from_secs(10 * 60);
+/// How often it looks while the window is open.
+const EVERY: Duration = Duration::from_secs(if cfg!(feature = "side-by-side") { 10 } else { 10 * 60 });
 const MOST: usize = 64 << 20;
 const NOT_SAVED: &str = "The update could not be saved in the folder of League Closer. Move the app to a folder of your own, such as Documents, and try again";
 
@@ -32,9 +32,14 @@ pub fn install_now(status: &Shared, ask: &mpsc::Sender<Ask>) {
     let mut s = status.lock().unwrap();
     if let Status::Ready(r) | Status::Failed(r, _) = &*s { let r = r.clone(); *s = Status::Loading(r); let _ = ask.send(Ask::Install); }
 }
+/// The click on "Check for updates".
+pub fn check_now(status: &Shared, ask: &mpsc::Sender<Ask>) {
+    let mut s = status.lock().unwrap();
+    if matches!(&*s, Status::None | Status::Newest(_) | Status::Silent) { *s = if ask.send(Ask::Check).is_ok() { Status::Checking } else { Status::Silent }; }
+}
 #[derive(Clone, PartialEq, Debug, Default)]
-pub enum Status { #[default] None, Ready(Release), Loading(Release), Failed(Release, &'static str) }
-pub enum Ask { /** Someone looks at the window. */ Look, Install }
+pub enum Status { #[default] None, /** After a click. */ Checking, /** Nothing newer, with the time of the check. */ Newest(String), /** The server did not answer after a click. */ Silent, Ready(Release), Loading(Release), Failed(Release, &'static str) }
+pub enum Ask { /** The window is back. */ Look, /** The user wants to know now. */ Check, Install }
 pub type Shared = Arc<Mutex<Status>>;
 
 fn number(v: &str) -> Option<[u32; 3]> {
@@ -91,26 +96,42 @@ fn install(r: &Release) -> &'static str {
     "The update is installed. Quit League Closer and open it again to use it"
 }
 
-/// One thread that sleeps until the window asks for something.
-pub fn run(rx: mpsc::Receiver<Ask>, status: Shared) {
+/// One thread that sleeps until the window asks for something, or it is time to look again.
+pub fn run(rx: mpsc::Receiver<Ask>, status: Shared, hidden: impl Fn() -> bool) {
     let Some(key) = hex(KEY) else { return };
     if FROM.trim().is_empty() { return; }
     // Left behind by the last update. That copy may still be closing.
     if let Ok(old) = std::env::current_exe().map(|e| beside(&e, ".old")) { for _ in 0..10 { if !old.exists() || std::fs::remove_file(&old).is_ok() { break; } std::thread::sleep(Duration::from_millis(500)); } }
     let set = |s: Status| { let mut g = status.lock().unwrap(); if *g != s { *g = s; drop(g); tray::redraw(); } };
     let mut next: Option<Instant> = None;
-    while let Ok(ask) = rx.recv() {
+    loop {
+        // Minimized or in the tray it waits without a limit, until the window is back and says so.
+        let ask = match next.filter(|_| !hidden()) {
+            Some(t) => match rx.recv_timeout(t.saturating_duration_since(Instant::now())) { Ok(a) => a, Err(mpsc::RecvTimeoutError::Timeout) => if hidden() { continue } else { Ask::Look }, Err(_) => return },
+            None => match rx.recv() { Ok(a) => a, Err(_) => return },
+        };
         match ask {
             // The window has set `Loading` at the click, so a second click cannot start a second one.
             Ask::Install => { let now = status.lock().unwrap().clone(); if let Status::Loading(r) = now { let why = install(&r); set(Status::Failed(r, why)); } }
-            Ask::Look if next.is_none_or(|t| Instant::now() >= t) => {
+            Ask::Look if next.is_some_and(|t| Instant::now() < t) => {}
+            Ask::Look | Ask::Check => {
+                let at = Instant::now();
                 let found = look(&key);
-                next = Some(Instant::now() + if found.is_some() { EVERY } else { RETRY });
+                // Long enough to see that something happened.
+                if matches!(ask, Ask::Check) { std::thread::sleep(Duration::from_millis(400).saturating_sub(at.elapsed())); }
+                next = Some(Instant::now() + EVERY);
                 // Clicked meanwhile: that comes next. Without an answer, what was found before still counts.
                 let now = status.lock().unwrap().clone();
-                match (found, now) { (_, Status::Loading(_)) | (None, _) => {} (Some(Some(r)), Status::Failed(o, _)) if o == r => {} (Some(Some(r)), _) => set(Status::Ready(r)), (Some(None), _) => set(Status::None) }
+                match (found, now) {
+                    (_, Status::Loading(_)) => {}
+                    (None, Status::Checking) => set(Status::Silent),
+                    (None, _) => {}
+                    (Some(Some(r)), Status::Failed(o, _)) if o == r => {}
+                    (Some(Some(r)), _) => set(Status::Ready(r)),
+                    // Hours and minutes of "2026-12-27 19:42:10".
+                    (Some(None), _) => set(Status::Newest(sys::clock().get(11..16).unwrap_or_default().into())),
+                }
             }
-            Ask::Look => {}
         }
     }
 }

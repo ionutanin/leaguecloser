@@ -82,7 +82,8 @@ fn run(hidden: bool, elevated: bool) -> eframe::Result {
         let update = update::Shared::default();
         let (ask, asked) = mpsc::channel();
         let u = update.clone();
-        std::thread::spawn(move || update::run(asked, u));
+        let f = flags.clone();
+        std::thread::spawn(move || update::run(asked, u, move || f.hidden.load(Relaxed) || tray::hidden()));
         // The window appears with its first frame, which can take a while on a slow PC.
         std::thread::spawn(|| for _ in 0..150 { std::thread::sleep(Duration::from_millis(200)); if sys::fit_on_screen() { break; } });
         Ok(Box::new(ui::App { shared, flags, tx, look, detail, gone, temps, log, update, ask, set, blocked: sys::autostart_blocked(), may_save: sys::may_save(), s: ui::State::new(trouble) }))
