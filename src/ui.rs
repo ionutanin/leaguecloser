@@ -2,6 +2,7 @@
 use crate::apps::{APPS, SHORTCUT};
 use crate::glass::{self, alpha, Glass};
 use crate::guard::{Confirm, Source, What};
+use crate::others::{Row, State as Shut};
 use crate::widgets::*;
 use crate::worker::{AppView, Cmd, Flags, GpuTemp, Pick, Shared, View, HOME};
 use crate::{detail, history, settings, sys, tray, update, usage};
@@ -19,6 +20,8 @@ const FRAME: Duration = Duration::from_micros(16_667);
 /// A dashboard card is at least this wide, so wider windows get more columns. Only with two columns it may be narrower.
 const CARD: Vec2 = vec2(250.0, 200.0);
 const GAP: f32 = 10.0;
+/// Which of the other apps a question is about.
+pub fn key(file: &str) -> u64 { Id::new(file).value() }
 /// Two columns in the smallest window, more as it gets wider, but none that would stay empty.
 fn columns(width: f32, apps: usize) -> usize { (((width + GAP) / (CARD.x + GAP)) as usize).max(2).min(apps.max(1)) }
 
@@ -88,6 +91,8 @@ impl App {
         self.flags.page.store(page.unwrap_or(HOME), Relaxed);
         self.s.confirm.clear();
         self.side(ctx, None, false);
+        // The numbers of the dashboard were not kept up while it was closed.
+        if page.is_none() { let _ = self.tx.send(Cmd::Wake); }
     }
     /// Widens the window for the side panel and narrows it again. Waits while it is maximized or out of sight.
     fn widen(&mut self, ctx: &Context) {
@@ -144,7 +149,7 @@ impl App {
             }
         }
         ui.add_space(2.0);
-        let n = v.apps.iter().filter(|a| !a.procs.is_empty()).count();
+        let n = v.apps.iter().filter(|a| !a.procs.is_empty()).count() + v.others.len();
         let s = if !v.loaded { "Looking for apps…".into() } else { match n { 0 => "No apps running".into(), 1 => "1 app running".into(), n => format!("{n} apps running") } };
         ui.label(RichText::new(s).font(reg(14.0)).color(MUTED));
     }
@@ -230,7 +235,55 @@ impl App {
                 if !ui.is_rect_visible(r) { continue; }
                 for k in 0..n { let i = line * n + k; if i < APPS.len() { self.card(ui, Rect::from_min_size(pos2(r.left() + k as f32 * (each + GAP), r.top()), vec2(each, CARD.y)), i, v); } }
             }
+            self.others(ui, v);
         });
+    }
+
+    /// The other open apps that use a lot. Columns line up with their title.
+    fn others(&mut self, ui: &mut Ui, v: &View) {
+        if v.others.is_empty() { return; }
+        let (h, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+        let y = h.center().y + 3.0;
+        ui.painter().text(pos2(h.left() + 4.0, y), Align2::LEFT_CENTER, "Other open apps", semi(14.0), TEXT);
+        let (cpu, mem_) = (h.right() - 206.0, h.right() - 126.0);
+        for (x, t) in [(cpu, "CPU"), (mem_, "RAM")] { ui.painter().text(pos2(x, y), Align2::RIGHT_CENTER, t, semi(12.5), MUTED); }
+        ui.interact(Rect::from_min_max(pos2(h.left(), h.top()), pos2(mem_, h.bottom())), Id::new("others help"), Sense::hover()).on_hover_text("Apps with a window that use at least 100 MB of RAM or 1% of the CPU of this PC. Windows, Vanguard and other Riot games are never listed.");
+        ui.spacing_mut().item_spacing.y = 6.0;
+        for (n, r) in v.others.iter().enumerate() {
+            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::hover());
+            if ui.is_rect_visible(rect) { self.other(ui, rect, n, r, (cpu, mem_)); }
+        }
+    }
+    fn other(&mut self, ui: &mut Ui, rect: Rect, n: usize, r: &Row, (cpu, mem_): (f32, f32)) {
+        let what = What::Force(key(&r.file));
+        // Nothing can be asked without a window, or once it was asked and stayed.
+        let force = r.state == Shut::Stays || !r.window;
+        let sure = force && self.s.confirm.showing() == Some(what);
+        glass::panel(ui.painter(), rect, 16.0, clear(0.0));
+        let (sub, color) = match r.state {
+            Shut::Asked => ("Closing…", GOLD),
+            Shut::Stays if r.window => ("Still open, may ask to save", GOLD),
+            Shut::Stays => ("Runs in the background", GOLD),
+            Shut::Refused(sys::EndError::Denied) => ("Needs administrator", RED),
+            Shut::Refused(_) => ("Could not be closed", RED),
+            Shut::Open if !r.window => ("Runs in the background", MUTED),
+            Shut::Open => ("", MUTED),
+        };
+        glass::light(ui.painter(), pos2(rect.left() + 18.0, rect.center().y), 4.0, if color == MUTED { BLUE } else { color });
+        let count = count(r.count);
+        let bw = if sure { 150.0 } else { 98.0 };
+        let btn = Rect::from_min_size(pos2(rect.right() - 12.0 - bw, rect.center().y - 16.0), vec2(bw, 32.0));
+        let (x, y) = (rect.left() + 34.0, rect.center().y);
+        let w = cpu - 48.0 - x;
+        clipped(ui, pos2(x, rect.top() + 7.0), &r.label, semi(14.0), TEXT, w);
+        clipped(ui, pos2(x, rect.top() + 26.0), if sub.is_empty() { &count } else { sub }, reg(12.5), color, w);
+        ui.painter().text(pos2(cpu, y), Align2::RIGHT_CENTER, r.cpu.map_or("–".into(), cpu_text), reg(13.5), TEXT);
+        // The wider question covers this column for a moment.
+        if !sure { ui.painter().text(pos2(mem_, y), Align2::RIGHT_CENTER, mem(r.mem), reg(13.5), TEXT); }
+        let text = if r.state == Shut::Asked { "Closing" } else if sure { "Lose unsaved work?" } else if force { "Force close" } else { "Close" };
+        // The button belongs to the app, so a list that moves under the mouse can never close another one.
+        let b = Btn::new(("other", &*r.file), text).say(&format!("{text} {}", r.label)).size(13.0).look(if sure { Look::Red } else { Look::Danger }).enabled(r.state != Shut::Asked).anim(("other", n)).show(ui, btn);
+        if b && self.s.confirm.click(what, force, Instant::now()) { let _ = self.tx.send(Cmd::Shut { file: r.file.clone(), force }); }
     }
 
     // ---- The page of one app ----
@@ -303,7 +356,7 @@ impl App {
     /// Whatever went wrong, with a way out where there is one.
     fn problems(&mut self, ui: &mut Ui, v: &View, page: Option<usize>) {
         let mine = |i: usize| page.is_none_or(|p| p == i);
-        if v.apps.iter().enumerate().any(|(i, a)| mine(i) && a.procs.iter().any(|p| v.errors.get(&p.pid) == Some(&sys::EndError::Denied))) {
+        if (page.is_none() && v.others.iter().any(|r| r.state == Shut::Refused(sys::EndError::Denied))) || v.apps.iter().enumerate().any(|(i, a)| mine(i) && a.procs.iter().any(|p| v.errors.get(&p.pid) == Some(&sys::EndError::Denied))) {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
             if Btn::new("admin", if page.is_none() { "Some need administrator. Restart as administrator" } else { "Restart as administrator" }).show(ui, r) && sys::relaunch_as_admin() { tray::quit(); }
             ui.add_space(4.0);

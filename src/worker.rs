@@ -1,13 +1,13 @@
 //! The background threads: one scans, measures, ends and starts; one watches a selected process; one reads the GPU temperature.
 use crate::apps::{APPS, N, SHORTCUT};
 use crate::guard::{self, Source, Step, What};
-use crate::{detail, history, rules, sys, tray, usage};
+use crate::{detail, history, others, rules, sys, tray, usage};
 use std::collections::{HashMap, HashSet};
 use std::sync::{atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed}, mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Apps are numbers in `APPS`. `sure` means the user agreed to lose what is running, such as a match.
-pub enum Cmd { End { pid: u32, start: Option<u64>, sure: bool }, Close(usize, Source, bool), Restart(usize, Source, bool), Wake }
+pub enum Cmd { End { pid: u32, start: Option<u64>, sure: bool }, /** One of the other apps. Asks it to close, or ends it when `force`. */ Shut { file: Arc<str>, force: bool }, Close(usize, Source, bool), Restart(usize, Source, bool), Wake }
 
 /// What the window shows of one app.
 #[derive(Clone, Default)]
@@ -15,7 +15,7 @@ pub struct AppView { pub procs: Vec<sys::Raw>, /** Share of the whole PC, 0 to 1
 impl AppView { pub fn risky(&self) -> bool { self.procs.iter().any(|p| p.risky) } }
 /// One complete picture of the moment. It never changes: the worker replaces it, and everyone else shares it.
 #[derive(Default)]
-pub struct View { pub loaded: bool, pub apps: [AppView; N], pub vanguard: bool, /** Per process, where 100 means one full core. */ pub cpu: HashMap<u32, f32>, pub pc_cpu: Option<f32>, pub pc: Option<sys::Pc>, pub hung: HashSet<u32>, pub errors: HashMap<u32, sys::EndError> }
+pub struct View { pub loaded: bool, pub apps: [AppView; N], pub vanguard: bool, /** Per process, where 100 means one full core. */ pub cpu: HashMap<u32, f32>, pub pc_cpu: Option<f32>, pub pc: Option<sys::Pc>, pub hung: HashSet<u32>, pub errors: HashMap<u32, sys::EndError>, /** Other open apps that use a lot, the heaviest first. */ pub others: Vec<others::Row> }
 #[derive(Default)]
 pub struct Shared { view: Mutex<Arc<View>>, /** Something risky turned up after the click, so the window has to ask. */ ask: Mutex<Option<What>> }
 impl Shared {
@@ -40,6 +40,7 @@ pub fn run(rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, flags: Arc<Flags>, log:
     let mut shown = None;
     let mut first = true;
     let mut held = None;
+    let (mut others, mut rows) = (others::Others::default(), vec![]);
     loop {
         let hidden = flags.hidden.load(Relaxed);
         let wait = if first { 0 } else if runs.iter().any(|r| r.sweep.is_some() || r.restart.is_some()) { 250 } else if hidden { 3000 } else if flags.background.load(Relaxed) { 2000 } else { 1000 };
@@ -48,6 +49,8 @@ pub fn run(rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, flags: Arc<Flags>, log:
             Err(mpsc::RecvTimeoutError::Timeout) => None,
             Err(_) => return,
         } };
+        // The window may have come back while this waited.
+        let hidden = flags.hidden.load(Relaxed);
         tray::settle(true);
         // Always scan right before ending, so a recycled PID is never hit.
         let Some((mut now, mut vanguard)) = scanner.scan() else { held = cmd; std::thread::sleep(Duration::from_secs(1)); continue };
@@ -74,7 +77,7 @@ pub fn run(rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, flags: Arc<Flags>, log:
             _ => {}
         }
         let cmd = if ask.is_some() { Some(Cmd::Wake) } else { cmd };
-        let mut results = vec![];
+        let (mut results, mut again) = (vec![], false);
         let mut acted = ask.is_some();
         // Said after ending, because a notification can take a while when Explorer is stuck.
         let mut say = None;
@@ -94,17 +97,27 @@ pub fn run(rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, flags: Arc<Flags>, log:
                 // Close nothing that could not be started again.
                 if (APPS[a].find)(r.seen.as_deref()).is_none() { r.installed = false; let e = format!("Could not find {} on this PC, so nothing was closed or started", APPS[a].name); if hidden { say = Some(e.clone()); } r.note = Some(e); }
                 else { (r.sure, r.restart, r.note, r.sweep) = (sure, Some((Instant::now() + Duration::from_secs(10), None)), None, None); } }
+            // Everything that runs this file at this moment. Windows is asked again about each one first.
+            Some(Cmd::Shut { file, force }) => {
+                let mine: Vec<_> = scanner.loose.iter().filter(|p| p.file == file).cloned().collect();
+                // All of them, also after one that is refused.
+                let r = if force { let mut r = Ok(()); for p in &mine { r = r.and(sys::end_other(p)); } r } else { sys::ask_to_close(&mine) };
+                others.asked(&file, Instant::now(), &mine, r);
+                (acted, again) = (true, force);
+            }
             Some(Cmd::Wake) | None => {}
         }
         for p in &now { let r = &runs[p.app]; if (r.restart.is_some() || r.sweep.is_some()) && (r.sure || !p.risky) { results.push((p.pid, p.app, sys::end(p))); } }
         if let Some(s) = say { tray::notify(&s); }
         let mut swept = [false; N];
         for (i, r) in runs.iter_mut().enumerate() { if r.sweep.is_some_and(|t| Instant::now() > t) { r.sweep = None; swept[i] = true; } }
-        if !results.is_empty() { acted = true; std::thread::sleep(Duration::from_millis(120)); if let Some(s) = scanner.scan() { (now, vanguard) = s; } }
+        if !results.is_empty() || again { acted = true; std::thread::sleep(Duration::from_millis(120)); if let Some(s) = scanner.scan() { (now, vanguard) = s; } }
 
         let pc = sys::pc();
         let hung = if now.is_empty() { HashSet::new() } else { sys::hung(&now) };
         meter.update(Instant::now(), &now, pc);
+        // Only the dashboard shows these, so nothing is done for them anywhere else.
+        if !hidden && flags.page.load(Relaxed) == HOME { rows = others.update(Instant::now(), &scanner.loose, &sys::with_window(&scanner.loose), pc, sys::program); }
         for (i, r) in runs.iter_mut().enumerate() {
             let Some((until, empty)) = r.restart.take() else { continue };
             acted = true;
@@ -152,7 +165,7 @@ pub fn run(rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, flags: Arc<Flags>, log:
         for (pid, _, r) in results { match r { Ok(()) => { errors.remove(&pid); } Err(e) => { errors.insert(pid, e); } } }
         errors.retain(|pid, _| running.contains(pid));
 
-        let mut v = View { loaded: true, vanguard, cpu: meter.procs.clone(), pc_cpu: meter.pc, pc, hung, errors: errors.clone(), ..Default::default() };
+        let mut v = View { loaded: true, vanguard, cpu: meter.procs.clone(), pc_cpu: meter.pc, pc, hung, errors: errors.clone(), others: rows.clone(), ..Default::default() };
         for (a, r) in v.apps.iter_mut().zip(&runs) { (a.installed, a.restarting, a.closing, a.note) = (r.installed, r.restart.is_some(), r.sweep.is_some(), r.note.clone()); }
         for p in now { let a = &mut v.apps[p.app]; a.mem += p.mem.unwrap_or(0); a.hung |= v.hung.contains(&p.pid); a.procs.push(p); }
         for a in &mut v.apps { a.cpu = meter.share(&a.procs); }
@@ -161,13 +174,13 @@ pub fn run(rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, flags: Arc<Flags>, log:
         let home = page == HOME;
         let look = (page, vanguard, v.pc_cpu.filter(|_| home).map(|c| c.round() as i32), pc.filter(|_| home).map(|p| p.mem_free / 107_374_182),
             v.apps.iter().enumerate().filter(|(i, _)| home || *i == page).map(|(_, a)| (a.procs.len(), a.cpu.map(|c| (c * 10.0).round() as i32), a.mem >> 20, a.installed, a.closing, a.hung)).collect::<Vec<_>>(),
-            v.apps.get(page).map(|a| a.procs.iter().map(|p| (p.pid, p.mem.map(|m| m >> 20), v.cpu.get(&p.pid).map(|c| c.round() as i32), v.hung.contains(&p.pid), v.errors.contains_key(&p.pid))).collect::<Vec<_>>()));
+            v.apps.get(page).map(|a| a.procs.iter().map(|p| (p.pid, p.mem.map(|m| m >> 20), v.cpu.get(&p.pid).map(|c| c.round() as i32), v.hung.contains(&p.pid), v.errors.contains_key(&p.pid))).collect::<Vec<_>>()), if home { rows.clone() } else { vec![] });
         *shared.view.lock().unwrap() = Arc::new(v);
         if let Some((what, Source::Window)) = ask { *shared.ask.lock().unwrap() = Some(what); }
         // While minimized nobody sees it either. Coming back redraws, and wakes this thread.
         if !hidden && (acted || shown.as_ref() != Some(&look)) {
             // New rows and buttons need a second frame to settle, new numbers do not.
-            let same = !acted && shown.as_ref().is_some_and(|s| s.0 == look.0 && s.4.iter().map(|a| a.0).eq(look.4.iter().map(|a| a.0)));
+            let same = !acted && shown.as_ref().is_some_and(|s| s.0 == look.0 && s.4.iter().map(|a| a.0).eq(look.4.iter().map(|a| a.0)) && s.6.iter().map(|r| (&r.file, r.state)).eq(look.6.iter().map(|r| (&r.file, r.state))));
             shown = Some(look);
             if same { tray::redraw_once() } else { tray::redraw() }
         }
@@ -196,6 +209,11 @@ mod tests {
             // A running match is not even asked.
             for p in mine { println!("  {:>6} {:>5} MB  {:<24} {:<22} {}  {}", p.pid, p.mem.unwrap_or(0) >> 20, p.label, p.name, if p.risky { "match, needs a second click".into() } else { sys::probe(p.pid, true).and_then(|x| x.0.can_end).map_or("may be ended".into(), |e| format!("cannot be ended: {e:?}")) }, p.path.as_deref().unwrap_or("path unknown")); }
         }
+        let (mut o, t) = (others::Others::default(), Instant::now());
+        for _ in 0..2 { s.scan().unwrap(); println!("\n{:?}", t.elapsed()); for r in o.update(Instant::now(), &s.loose, &sys::with_window(&s.loose), sys::pc(), sys::program) { println!("  {:<40} {:>3} {:>6} MB {:?} {}", r.label, r.count, r.mem >> 20, r.cpu, r.file); } std::thread::sleep(Duration::from_secs(1)); }
+        let t = Instant::now();
+        for _ in 0..200 { std::hint::black_box(sys::with_window(&s.loose)); }
+        println!("windows {:?} each", t.elapsed() / 200);
     }
 }
 

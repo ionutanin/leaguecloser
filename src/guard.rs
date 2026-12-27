@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 /// Something that needs a second click.
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum What { One(u32), /** Number in `APPS`. */ Close(usize), Restart(usize), History }
+pub enum What { One(u32), /** Number in `APPS`. */ Close(usize), Restart(usize), /** Another app, as `ui::key` of its file. Loses what was not saved. */ Force(u64), History }
 /// Where a command came from, so the question goes back to the same place.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Source { Window, Shortcut, Menu }

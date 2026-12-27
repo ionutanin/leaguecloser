@@ -5,6 +5,7 @@ mod glass;
 mod guard;
 mod history;
 mod icons;
+mod others;
 mod panes;
 mod rules;
 mod settings;

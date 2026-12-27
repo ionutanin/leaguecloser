@@ -15,11 +15,15 @@ impl Raw {
 /// Whole-PC counters. CPU values are cumulative, in 100 ns units over all cores.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Pc { pub idle: u64, pub total: u64, pub mem_free: u64, pub mem_total: u64 }
+/// What a program says about itself.
+#[derive(Clone, Default, Debug)]
+pub struct Program { /** Such as "Google Chrome", as Task Manager shows it. */ pub name: Option<String>, pub maker: String }
 #[derive(Clone, Copy, PartialEq, Debug)]
 #[cfg_attr(not(windows), allow(dead_code))]
 pub enum EndError { Denied, Failed(u32) }
 
 use crate::detail::{Chain, Chains, Probe, RawThread};
+use crate::others::Loose;
 
 #[cfg(windows)]
 #[allow(non_upper_case_globals)] // constant names come from Windows
@@ -59,23 +63,23 @@ mod imp {
     /// is opened for that. Only a process that was not there before is opened, once, to ask where its file is.
     /// Only programs of the user who sees this window count: someone else signed in on this PC keeps theirs, and
     /// cannot lend a file a name that this app would then start.
-    pub struct Scanner { buf: Vec<u64>, known: HashMap<u32, Seen>, round: u32, session: Option<u32> }
+    pub struct Scanner { buf: Vec<u64>, known: HashMap<u32, Seen>, round: u32, session: Option<u32>, /** Processes of other apps, from the last scan. */ pub loose: Vec<Loose> }
     /// Remembered with the start time, because Windows uses process IDs again.
-    struct Seen { start: i64, round: u32, tries: u8, kind: Kind, raw: Option<Raw> }
+    struct Seen { start: i64, round: u32, tries: u8, kind: Kind, raw: Option<Raw>, /** The file, when `rules::other` allows it. */ other: Option<Arc<str>> }
     impl Scanner {
         pub fn new() -> Self {
             let (mut buf, mut session, me) = (vec![0; 1 << 16], None, std::process::id());
             unsafe { snapshot(&mut buf, |p, _| if p.pid as u32 == me { session = Some(p.session) }); }
-            Scanner { buf, known: HashMap::new(), round: 0, session }
+            Scanner { buf, known: HashMap::new(), round: 0, session, loose: vec![] }
         }
         /// (processes of the apps, Vanguard is running), or None when Windows gives no answer.
         pub fn scan(&mut self) -> Option<(Vec<Raw>, bool)> {
             self.round = self.round.wrapping_add(1);
-            let (mut out, mut vanguard, round, known, me, session) = (vec![], false, self.round, &mut self.known, std::process::id(), self.session);
+            let (mut out, mut loose, mut vanguard, round, known, me, session) = (vec![], Vec::with_capacity(self.loose.len() + 8), false, self.round, &mut self.known, std::process::id(), self.session);
             let ok = unsafe { snapshot(&mut self.buf, |p, _| {
-                let pid = p.pid as u32;
+                let (pid, p_session) = (p.pid as u32, p.session);
                 if pid == me || pid == 0 { return; }
-                let new = || Seen { start: p.create, round, tries: 0, kind: Kind::Other, raw: None };
+                let new = || Seen { start: p.create, round, tries: 0, kind: Kind::Other, raw: None, other: None };
                 let s = known.entry(pid).or_insert_with(new);
                 if s.start != p.create { *s = new(); }
                 s.round = round;
@@ -85,12 +89,15 @@ mod imp {
                     let path = path_of(pid);
                     s.tries = if path.is_some() { 3 } else { s.tries + 1 };
                     s.kind = classify(&name, path.as_deref());
+                    s.other = path.as_deref().filter(|p| s.kind == Kind::Other && session.is_none_or(|s| s == p_session) && crate::rules::other(p)).map(Into::into);
                     s.raw = match s.kind { Kind::App(a) if session.is_none_or(|s| s == p.session) => Some(Raw::new(pid, a, &name, path.as_deref())), _ => None };
                 }
                 vanguard |= s.kind == Kind::Vanguard;
+                if let Some(f) = &s.other { loose.push(Loose { pid, start: p.create as u64, used: (p.kernel + p.user) as u64, mem: p.ws_private.max(0) as u64, file: f.clone() }); }
                 if let Some(r) = &s.raw { out.push(Raw { mem: Some(p.ws_private.max(0) as u64), times: Some((p.create as u64, (p.kernel + p.user) as u64)), ..r.clone() }); }
             }) };
             if !ok { return None; }
+            self.loose = loose;
             // Forget what has ended, so this never grows.
             known.retain(|_, s| s.round == round);
             // Matches first, then the order the app asks for; stable between scans.
@@ -110,23 +117,91 @@ mod imp {
 
     pub fn end(p: &Raw) -> Result<(), EndError> {
         // Both the listed name and the file that is really running must belong to the app it was listed under.
-        end_if(p, |path| classify(&p.name, Some(path)) == Kind::App(p.app) && classify(path.rsplit('\\').next().unwrap_or(""), Some(path)) == Kind::App(p.app))
+        end_if(p.pid, p.times.map(|t| t.0), |path| classify(&p.name, Some(path)) == Kind::App(p.app) && classify(path.rsplit('\\').next().unwrap_or(""), Some(path)) == Kind::App(p.app))
+    }
+
+    /// Ends a process of another app, with everything in it that was not saved.
+    pub fn end_other(p: &Loose) -> Result<(), EndError> { end_if(p.pid, Some(p.start), |path| is_other(p, path)) }
+    /// The file that is really running is the listed one, and every rule still allows it.
+    fn is_other(p: &Loose, path: &str) -> bool { path == &*p.file && crate::rules::other(path) && crate::rules::maker(&program(path).maker) }
+
+    /// Asks an app to close, as its own X does, so it can still ask to save. Never ends anything.
+    pub fn ask_to_close(list: &[Loose]) -> Result<(), EndError> {
+        let pids: HashSet<u32> = list.iter().map(|p| p.pid).collect();
+        let mut refused = Ok(());
+        for (h, pid) in app_windows(&pids) {
+            let Some(p) = list.iter().find(|p| p.pid == pid) else { continue };
+            unsafe {
+                // While this handle is open, the PID cannot go to another process.
+                let q = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+                if q.is_null() { continue; }
+                let mut owner = 0;
+                GetWindowThreadProcessId(h, &mut owner);
+                // A window that takes no input is already asking something in another one.
+                if owner == pid && started(q) == Some(p.start) && image_path(q).is_some_and(|f| is_other(p, &f)) && windows_sys::Win32::UI::Input::KeyboardAndMouse::IsWindowEnabled(h) != 0 && PostMessageW(h, WM_CLOSE, 0, 0) == 0 {
+                    refused = match GetLastError() { ERROR_ACCESS_DENIED => Err(EndError::Denied), ERROR_INVALID_WINDOW_HANDLE => refused, c => Err(EndError::Failed(c)) };
+                }
+                CloseHandle(q);
+            }
+        }
+        refused
+    }
+    /// Windows a user would call the window of an app: with a title, not owned by another one, and no overlay or tool bar.
+    fn app_windows(of: &HashSet<u32>) -> Vec<(HWND, u32)> {
+        windows().into_iter().filter(|w| of.contains(&w.1)).map(|w| (w.0, w.1)).filter(|(h, _)| unsafe {
+            let style = GetWindowLongW(*h, GWL_EXSTYLE) as u32;
+            let extra = style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT) != 0 && style & WS_EX_APPWINDOW == 0;
+            !extra && GetWindow(*h, GW_OWNER).is_null() && GetWindowTextLengthW(*h) > 0
+        }).collect()
+    }
+    /// Which of these processes have a window of their own.
+    pub fn with_window(list: &[Loose]) -> HashSet<u32> { let of = list.iter().map(|p| p.pid).collect(); app_windows(&of).into_iter().map(|w| w.1).collect() }
+
+    /// Reads the version information in the file. Anyone can write what they like there, so nothing in it is trusted.
+    pub fn program(file: &str) -> Program { program_info(file).unwrap_or_default() }
+    fn program_info(file: &str) -> Option<Program> {
+        use windows_sys::Win32::Storage::FileSystem::*;
+        let z = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
+        let file = z(file);
+        unsafe {
+            let n = GetFileVersionInfoSizeW(file.as_ptr(), std::ptr::null_mut());
+            if n == 0 || n > 1 << 20 { return None; }
+            // Room to spare: Windows reads and writes a little beyond the size it names for old files.
+            let mut data = vec![0u32; n as usize / 2 + 16];
+            if GetFileVersionInfoW(file.as_ptr(), 0, n, data.as_mut_ptr().cast()) == 0 { return None; }
+            let get = |what: &str| {
+                let (mut at, mut len) = (std::ptr::null_mut(), 0u32);
+                if VerQueryValueW(data.as_ptr().cast(), z(what).as_ptr(), &mut at, &mut len) == 0 || at.is_null() { return None; }
+                // Never beyond what was read, whatever length the file claims.
+                let room = (data.len() * 4).checked_sub((at as usize).checked_sub(data.as_ptr() as usize)?)? / 2;
+                Some((at as *const u16, (len as usize).min(room)))
+            };
+            // Language and code page of the first translation; otherwise US English.
+            let lang = get(r"\VarFileInfo\Translation").filter(|t| t.1 >= 2).map_or((0x409, 0x4B0), |(t, _)| (t.read_unaligned(), t.add(1).read_unaligned()));
+            let text = |what: &str| [lang, (0x409, 0x4B0), (0x409, 0x4E4)].iter().find_map(|l| {
+                let (at, len) = get(&format!(r"\StringFileInfo\{:04x}{:04x}\{what}", l.0, l.1))?;
+                let name = wide(std::slice::from_raw_parts(at, len.min(200)));
+                let name: String = name.chars().filter(|c| !c.is_control()).take(60).collect();
+                (!name.trim().is_empty()).then(|| name.trim().to_string())
+            });
+            Some(Program { name: text("FileDescription"), maker: text("CompanyName").unwrap_or_default() })
+        }
     }
 
     /// The right to end a process is only asked for once it is certain which process it is.
-    fn end_if(p: &Raw, target: impl Fn(&str) -> bool) -> Result<(), EndError> {
+    fn end_if(pid: u32, start: Option<u64>, target: impl Fn(&str) -> bool) -> Result<(), EndError> {
         let why = |c| match c { ERROR_ACCESS_DENIED => Err(EndError::Denied), c => Err(EndError::Failed(c)) };
         unsafe {
             // This handle can only look. While it is open, the PID cannot go to another process.
-            let q = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, p.pid);
+            let q = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if q.is_null() { return match GetLastError() { ERROR_INVALID_PARAMETER => Ok(()), c => why(c) }; } // the first means already gone
             // A process that is shutting down has an exit code, and refuses everything else.
             let gone = || { let mut code = 0; GetExitCodeProcess(q, &mut code) != 0 && code != STILL_ACTIVE as u32 };
-            let r = match (p.times, started(q)) {
-                (Some((a, _)), Some(b)) if a != b => Ok(()), // another process has this PID now
+            let r = match (start, started(q)) {
+                (Some(a), Some(b)) if a != b => Ok(()), // another process has this PID now
                 (Some(_), Some(_)) if gone() => Ok(()),
                 (Some(_), Some(_)) if image_path(q).is_some_and(|f| target(&f)) => {
-                    let h = OpenProcess(PROCESS_TERMINATE, 0, p.pid);
+                    let h = OpenProcess(PROCESS_TERMINATE, 0, pid);
                     let ok = !h.is_null() && TerminateProcess(h, 1) != 0;
                     let err = GetLastError();
                     if !h.is_null() { CloseHandle(h); }
@@ -566,6 +641,13 @@ mod imp {
             for _ in 0..3 { s.scan().unwrap(); }
             assert!(s.known.len() > 20 && s.known.values().all(|k| k.round == 3));
         }
+        #[test]
+        fn program_names() {
+            let windows = std::env::var("SystemRoot").unwrap();
+            let p = program(&format!(r"{windows}\System32\cmd.exe"));
+            assert!(p.name.is_some_and(|n| n.len() > 2 && n.len() < 60) && p.maker.contains("Microsoft"));
+            for f in [r"C:\does not exist.exe".into(), format!(r"{windows}\win.ini")] { let p = program(&f); assert!(p.name.is_none() && p.maker.is_empty()); }
+        }
         /// Only ever ends the process it starts itself.
         #[test]
         fn end_checks_identity() {
@@ -573,11 +655,14 @@ mod imp {
             let pid = child.id();
             let start = unsafe { let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid); let s = started(h); CloseHandle(h); s.unwrap() };
             let raw = |times| Raw { times, ..Raw::new(pid, 0, "ping.exe", None) };
-            let end_it = |p: &Raw| end_if(p, |path| path.to_lowercase().ends_with("\\ping.exe"));
+            let end_it = |p: &Raw| end_if(p.pid, p.times.map(|t| t.0), |path| path.to_lowercase().ends_with("\\ping.exe"));
             assert_eq!(end_it(&raw(Some((start + 1, 0)))), Ok(())); // another process had this PID
             assert!(matches!(end(&raw(Some((start, 0)))), Err(EndError::Failed(_)))); // not a League process
             assert!(matches!(end(&Raw { name: "LeagueClient.exe".into(), ..raw(Some((start, 0))) }), Err(EndError::Failed(_)))); // listed as League, but another file is running
             assert!(matches!(end_it(&raw(None)), Err(EndError::Failed(_)))); // cannot tell
+            // As another app, a part of Windows is refused as well, and so is a file that is not the listed one.
+            let loose = |file: &str| Loose { pid, start, used: 0, mem: 0, file: file.into() };
+            for f in [path_of(pid).unwrap().as_str(), r"C:\Tools\chrome.exe"] { assert!(matches!(end_other(&loose(f)), Err(EndError::Failed(_))), "{f}"); assert_eq!(ask_to_close(&[loose(f)]), Ok(())); }
             assert!(child.try_wait().unwrap().is_none(), "must still be running");
             assert_eq!(end_it(&raw(Some((start, 0)))), Ok(()));
             // Already ending or gone, while its handle is still open here: not an error, and not 'access denied'.
@@ -608,8 +693,19 @@ mod imp {
             p.times = Some((1, (now() as f64 * load) as u64)); p
         }).collect()
     }
-    pub struct Scanner;
-    impl Scanner { pub fn new() -> Self { Scanner } pub fn scan(&mut self) -> Option<(Vec<Raw>, bool)> { Some((list(), true)) } }
+    static CLOSED: Mutex<Vec<Arc<str>>> = Mutex::new(vec![]);
+    /// The first one stays open when asked. Only what `rules::other` allows, as on Windows.
+    fn others() -> Vec<Loose> {
+        let l = [(r"C:\Program Files\Google\Chrome\Application\chrome.exe", 14, 180, 0.3), (r"C:\Users\x\AppData\Local\Discord\app-1.0\Discord.exe", 6, 95, 0.05), (r"C:\Program Files\Spotify\Spotify.exe", 5, 60, 0.02), (r"C:\Riot Games\VALORANT\live\VALORANT.exe", 1, 900, 1.0)];
+        let gone = CLOSED.lock().unwrap();
+        l.iter().enumerate().filter(|(_, a)| crate::rules::other(a.0) && !gone.iter().any(|g| &**g == a.0)).flat_map(|(i, a)| (0..a.1).map(move |n| Loose { pid: 90_000 + i as u32 * 100 + n, start: 1, used: (now() as f64 * a.3 / a.1 as f64) as u64, mem: a.2 << 20, file: a.0.into() })).collect()
+    }
+    pub struct Scanner { pub loose: Vec<Loose> }
+    impl Scanner { pub fn new() -> Self { Scanner { loose: vec![] } } pub fn scan(&mut self) -> Option<(Vec<Raw>, bool)> { self.loose = others(); Some((list(), true)) } }
+    pub fn end_other(p: &Loose) -> Result<(), EndError> { CLOSED.lock().unwrap().push(p.file.clone()); Ok(()) }
+    pub fn ask_to_close(l: &[Loose]) -> Result<(), EndError> { l.first().filter(|p| !p.file.ends_with("chrome.exe")).map_or(Ok(()), end_other) }
+    pub fn with_window(l: &[Loose]) -> HashSet<u32> { l.iter().map(|p| p.pid).collect() }
+    pub fn program(_: &str) -> Program { Program::default() }
     pub fn clock() -> String { "2026-12-25 23:25:10".into() }
     pub fn data_file() -> Option<std::path::PathBuf> { std::env::var_os("LC_DATA").map(Into::into) }
     pub fn start(_: &crate::apps::Start, _: &str) -> Result<(), String> { *P.lock().unwrap() = None; Ok(()) }

@@ -388,3 +388,8 @@ winhttp.dll!WinHttpReadData
 winhttp.dll!WinHttpReceiveResponse
 winhttp.dll!WinHttpSendRequest
 winhttp.dll!WinHttpSetTimeouts
+user32.dll!GetWindow
+user32.dll!IsWindowEnabled
+version.dll!GetFileVersionInfoSizeW
+version.dll!GetFileVersionInfoW
+version.dll!VerQueryValueW
