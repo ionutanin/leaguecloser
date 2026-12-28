@@ -76,8 +76,8 @@ fn main() {
 fn run(hidden: bool, elevated: bool) -> eframe::Result {
     let set = settings::load();
     // Restarted as administrator, this can be another account. That one did not ask for it.
-    let trouble = (!elevated && !sys::autostart(set.autostart)).then_some(ui::NO_AUTOSTART);
-    shortcut::check();
+    let trouble = (set.asked && !elevated && !sys::autostart(set.autostart)).then_some(ui::NO_AUTOSTART);
+    if set.asked { shortcut::check(); }
     let shared = Arc::new(worker::Shared::default());
     let (tx, rx) = mpsc::channel();
     let flags = Arc::new(worker::Flags { hidden: AtomicBool::new(hidden), background: AtomicBool::new(false), seen: AtomicBool::new(false), page: AtomicUsize::new(worker::HOME) });
@@ -127,7 +127,7 @@ fn run(hidden: bool, elevated: bool) -> eframe::Result {
         std::thread::spawn(move || update::run(asked, u, move || f.hidden.load(Relaxed) || tray::hidden()));
         // The window appears with its first frame, which can take a while on a slow PC.
         std::thread::spawn(|| for _ in 0..150 { std::thread::sleep(Duration::from_millis(200)); if sys::fit_on_screen() { break; } });
-        Ok(Box::new(ui::App { shared, flags, tx, look, detail, gone, temps, disks, drives, log, update, ask, set, blocked: sys::autostart_blocked(), may_save: sys::may_save(), s: ui::State::new(trouble) }))
+        Ok(Box::new(ui::App { shared, flags, tx, look, detail, gone, temps, disks, drives, log, update, ask, set, blocked: sys::autostart_blocked(), may_save: sys::may_save(), s: ui::State::new(trouble, !set.asked && sys::may_save()) }))
     }))
 }
 

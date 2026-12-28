@@ -10,10 +10,21 @@ fn step(done: Option<&str>, exe: &str, there: bool) -> Step {
     match done { Some(d) if d == exe => Step::Nothing, _ if done.is_some() == there => Step::Make, _ => Step::Note }
 }
 
+fn note() -> Option<std::path::PathBuf> { crate::sys::data_file().map(|f| f.with_file_name(DONE)) }
+/// This PC was dealt with before.
+pub fn noted() -> bool { note().is_some_and(|f| f.exists()) }
+/// Nobody wants one here: remembered as if it was made and deleted.
+pub fn skip() {
+    let (Some(f), Ok(exe)) = (note(), std::env::current_exe()) else { return };
+    if !crate::sys::may_save() { return; }
+    if let Some(d) = f.parent() { let _ = std::fs::create_dir_all(d); }
+    let _ = std::fs::write(f, &*exe.to_string_lossy());
+}
+
 /// Costs one small file to read. Only the first start, or one from another place, does more, on a thread of its own.
 /// Not as administrator, for the same reason as the settings: see `sys::may_save`.
 pub fn check() {
-    let (Some(f), Ok(exe)) = (crate::sys::data_file().map(|f| f.with_file_name(DONE)), std::env::current_exe()) else { return };
+    let (Some(f), Ok(exe)) = (note(), std::env::current_exe()) else { return };
     let done = std::fs::read_to_string(&f).ok();
     if done.as_deref() == Some(&*exe.to_string_lossy()) || !crate::sys::may_save() { return; }
     std::thread::spawn(move || { let Some(d) = crate::sys::desktop() else { return }; run(&f, done.as_deref(), &exe, &d.join("League Closer.lnk")); });

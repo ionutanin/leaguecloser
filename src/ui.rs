@@ -51,10 +51,12 @@ pub struct State {
     painted: Instant,
     /// Something about the settings that went wrong.
     trouble: Option<&'static str>,
+    /// The question of the first start, and whether it says to make a shortcut.
+    setup: Option<bool>,
     /// The update thread knows that the window is open. From then on it looks by itself.
     looked: bool,
 }
-impl State { pub fn new(trouble: Option<&'static str>) -> Self { State { page: None, history: false, selected: None, copied: None, copied_id: 0, confirm: Confirm::default(), grew: None, pending: HashMap::new(), backdrop: None, icons: Icons::default(), painted: Instant::now(), trouble, looked: false } } }
+impl State { pub fn new(trouble: Option<&'static str>, first: bool) -> Self { State { page: None, history: false, selected: None, copied: None, copied_id: 0, confirm: Confirm::default(), grew: None, pending: HashMap::new(), backdrop: None, icons: Icons::default(), painted: Instant::now(), trouble, setup: first.then_some(true), looked: false } } }
 
 /// Column positions, shared by the header and the rows so they always line up.
 struct Cols { name: f32, pid: f32, cpu: f32, mem: f32, end: f32 }
@@ -146,7 +148,7 @@ impl App {
             self.save();
         }
         // Under the other one, on the line with the number of apps, which must keep its room.
-        if self.may_save {
+        if self.may_save && self.s.setup.is_none() {
             let taken = title.left() + width(ui, "88 apps running", reg(14.0)) + 12.0;
             let full = "Start with Windows";
             let w = check_width(ui, full);
@@ -166,6 +168,31 @@ impl App {
         ui.label(RichText::new(s).font(reg(14.0)).color(MUTED));
     }
     fn save(&mut self) { self.s.trouble = (!settings::save(self.set)).then_some("The settings could not be saved, so they last until the app closes"); }
+
+    /// Asked once, on a new PC. Until the answer, nothing outside the window is changed.
+    fn setup(&mut self, ui: &mut Ui) {
+        let Some(link) = self.s.setup else { return };
+        let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 104.0), Sense::hover());
+        glass::panel(ui.painter(), r, 22.0, Glass { fill: alpha(Color32::from_rgb(16, 100, 165), 215), edge: Color32::WHITE, gain: 1.4, glow: Some((alpha(CYAN, 130), 24)) });
+        // Bright, because it is easy to miss between the cards.
+        ui.painter().rect_stroke(r, 22, Stroke::new(2.0_f32, CYAN), StrokeKind::Inside);
+        let i = r.shrink2(vec2(16.0, 14.0));
+        let b = Rect::from_min_size(pos2(i.right() - 84.0, i.top()), vec2(84.0, 34.0));
+        clipped(ui, i.min, "Set up League Closer", semi(16.0), Color32::WHITE, b.left() - 12.0 - i.left());
+        clipped(ui, pos2(i.left(), i.top() + 23.0), "Nothing is set up before you click Done.", reg(12.5), TEXT, b.left() - 12.0 - i.left());
+        let (y, text) = (i.bottom() - 11.0, "Start with Windows");
+        if check(ui, pos2(i.left(), y), Id::new("setup autostart"), self.set.autostart, text, text) { self.set.autostart = !self.set.autostart; }
+        let (x, text) = (i.left() + check_width(ui, text) + 20.0, "Shortcut on the desktop");
+        if check(ui, pos2(x, y), Id::new("setup shortcut"), link, text, text) { self.s.setup = Some(!link); }
+        if Btn::new("setup done", "Done").say("Finish the setup").look(Look::Main).show(ui, b) {
+            self.s.setup = None;
+            self.set.asked = true;
+            self.save();
+            if link { crate::shortcut::check(); } else { crate::shortcut::skip(); }
+            if !sys::autostart(self.set.autostart) { self.s.trouble = Some(NO_AUTOSTART); }
+            ui.ctx().request_repaint();
+        }
+    }
 
     /// CPU, RAM and GPU of the whole PC.
     fn pc_cards(&mut self, ui: &mut Ui, v: &View, low: bool) {
@@ -192,8 +219,8 @@ impl App {
         gauge(ui, Rect::from_min_size(pos2(r.right() - w, r.top()), vec2(w, 88.0)), "RAM available", &v.pc.map_or("–".into(), |m| format!("{:.1} GB", gb(m.mem_free))), &v.pc.map_or(String::new(), |m| format!("of {:.1} GB", gb(m.mem_total))), used, RAM);
         if has_temp {
             ui.add_space(8.0);
-            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
-            temp_card(ui, r, &g.filter(|g| !g.1.is_empty()).map_or("GPU temperature".into(), |g| format!("GPU temperature  ·  {}", g.1)), g.map(|g| g.0));
+            let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+            temp_line(ui, r, &g.filter(|g| !g.1.is_empty()).map_or("GPU temperature".into(), |g| format!("GPU temperature  ·  {}", g.1)), g.map(|g| g.0));
         }
     }
 
@@ -205,21 +232,23 @@ impl App {
         let w = ui.available_width();
         let n = (((w + GAP) / (200.0 + GAP)) as usize).clamp(1, 3).min(v.list.len().max(1));
         for (line, some) in disks::pick(&v.list, n * rows).chunks(n).enumerate() {
-            ui.add_space(8.0);
-            let (r, _) = ui.allocate_exact_size(vec2(w, 54.0), Sense::hover());
+            ui.add_space(6.0);
+            let (r, _) = ui.allocate_exact_size(vec2(w, 40.0), Sense::hover());
             let each = (w - GAP * (n - 1) as f32) / n as f32;
             for (k, d) in some.iter().enumerate() {
-                let rect = Rect::from_min_size(pos2(r.left() + k as f32 * (each + GAP), r.top()), vec2(each, 54.0));
+                let rect = Rect::from_min_size(pos2(r.left() + k as f32 * (each + GAP), r.top()), vec2(each, 40.0));
                 let resp = ui.interact(rect, Id::new(("disk", line, k)), if can_open { Sense::click() } else { Sense::hover() });
                 resp.widget_info(|| WidgetInfo::labeled(if can_open { WidgetType::Button } else { WidgetType::Label }, true, format!("Disk {}, {} free of {}.{}", d.letter, disks::size(d.free), disks::size(d.total), if can_open { " Show what takes up the space" } else { "" })));
                 let lift = ui.ctx().animate_bool_with_time(resp.id, can_open && resp.hovered(), 0.12);
-                disk_card(ui, rect, d, lift);
-                if resp.has_focus() { ui.painter().rect_stroke(rect, 18, Stroke::new(2.0_f32, GOLD), StrokeKind::Inside); }
+                disk_line(ui, rect, d, lift);
+                if resp.has_focus() { ui.painter().rect_stroke(rect, 14, Stroke::new(2.0_f32, GOLD), StrokeKind::Inside); }
                 if can_open && resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Shows in Windows what takes up the space").clicked() { tray::show_storage(); }
             }
         }
         self.flags.seen.store(v.note.is_some() && !self.flags.hidden.load(Relaxed) && !self.flags.background.load(Relaxed), Relaxed);
-        if let Some(t) = &v.note { ui.add_space(6.0); ui.add(Label::new(RichText::new(t).font(reg(13.0)).color(low(v.level))).wrap()); }
+        if let Some(t) = &v.note { ui.add_space(6.0); Frame::new().inner_margin(Margin::symmetric(18, 0)).show(ui, |ui| ui.add(Label::new(RichText::new(t).font(reg(13.0)).color(low(v.level))).wrap())); }
+        // Sets the numbers of the PC apart from the apps below.
+        if rows > 0 { ui.add_space(8.0); }
     }
 
     fn card(&mut self, ui: &mut Ui, rect: Rect, i: usize, v: &View) {
@@ -267,6 +296,7 @@ impl App {
             let w = ui.available_width();
             let n = columns(w, APPS.len());
             let each = (w - GAP * (n - 1) as f32) / n as f32;
+            self.setup(ui);
             for line in 0..APPS.len().div_ceil(n) {
                 let (r, _) = ui.allocate_exact_size(vec2(w, CARD.y), Sense::hover());
                 if !ui.is_rect_visible(r) { continue; }

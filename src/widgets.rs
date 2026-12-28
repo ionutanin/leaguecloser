@@ -40,7 +40,7 @@ pub fn clipped(ui: &Ui, pos: Pos2, text: &str, font: FontId, color: Color32, wid
 pub fn width(ui: &Ui, text: &str, font: FontId) -> f32 { ui.painter().layout_no_wrap(text.into(), font, TEXT).size().x }
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum Look { Plain, /** Turns red under the mouse. */ Danger, /** Always red. */ Red, /** Something new. */ New }
+pub enum Look { Plain, /** Turns red under the mouse. */ Danger, /** Always red. */ Red, /** Something new. */ New, /** The one thing to click now. */ Main }
 pub struct Btn<'a> { id: Id, text: &'a str, a11y: &'a str, size: f32, look: Look, enabled: bool, anim: Id }
 impl<'a> Btn<'a> {
     pub fn new(id: impl std::hash::Hash, text: &'a str) -> Self { let id = Id::new(id); Btn { id, text, a11y: text, size: 13.5, look: Look::Plain, enabled: true, anim: id } }
@@ -65,6 +65,7 @@ impl<'a> Btn<'a> {
             (false, _) => Glass { fill: Color32::from_white_alpha(8), edge: Color32::WHITE, gain: 0.5, glow: None },
             (true, Look::Red) => Glass { fill: alpha(red, if pressed { 240 } else { 185 + (h * 40.0) as u8 }), edge: Color32::from_rgb(255, 215, 222), gain: 1.5 + h * 0.4, glow: Some((alpha(HOT, 105 + (h * 85.0) as u8), 22)) },
             (true, Look::New) => Glass { fill: alpha(Color32::from_rgb(20, 105, 170), if pressed { 240 } else { 170 + (h * 40.0) as u8 }), edge: Color32::from_rgb(200, 240, 255), gain: 1.4 + h * 0.4, glow: Some((alpha(CYAN, 60 + (h * 60.0) as u8), 18)) },
+            (true, Look::Main) => Glass { fill: if pressed { Color32::from_rgb(40, 180, 225) } else { CYAN.lerp_to_gamma(Color32::WHITE, h * 0.35) }, edge: Color32::WHITE, gain: 1.4, glow: Some((alpha(CYAN, 110 + (h * 60.0) as u8), 18)) },
             (true, Look::Plain) => Glass { fill: Color32::from_white_alpha(10 + (h * if pressed { 16.0 } else { 9.0 }) as u8), edge: Color32::WHITE, gain: 1.1 + h * 0.5, glow: (h > 0.0).then(|| (alpha(CYAN, (h * 80.0) as u8), 14)) },
             (true, Look::Danger) if h > 0.0 => Glass { fill: alpha(red, 28 + (h * if pressed { 210.0 } else { 160.0 }) as u8), edge: Color32::from_rgb(255, 225, 230), gain: 1.2, glow: Some((alpha(HOT, (h * 130.0) as u8), 14)) },
             (true, Look::Danger) => Glass { fill: Color32::from_white_alpha(10), edge: Color32::WHITE, gain: 1.1, glow: None },
@@ -72,7 +73,7 @@ impl<'a> Btn<'a> {
         let round = rect.height() / 2.0;
         glass::panel(ui.painter(), rect, round, g);
         if r.has_focus() { ui.painter().rect_stroke(rect.expand(3.0), round as u8 + 3, Stroke::new(2.0_f32, GOLD), StrokeKind::Inside); }
-        ui.painter().text(rect.center(), Align2::CENTER_CENTER, self.text, semi(self.size), if on { Color32::WHITE } else { MUTED });
+        ui.painter().text(rect.center(), Align2::CENTER_CENTER, self.text, semi(self.size), if !on { MUTED } else if self.look == Look::Main { BG } else { Color32::WHITE });
         if hot { ui.ctx().set_cursor_icon(CursorIcon::PointingHand); }
         on && r.clicked()
     }
@@ -105,18 +106,18 @@ pub fn tile(ui: &Ui, rect: Rect, title: &str, value: &str, color: Color32) {
     ui.painter().text(pos2(rect.left() + 14.0, rect.center().y), Align2::LEFT_CENTER, title, reg(12.5), MUTED);
     ui.painter().text(pos2(rect.right() - 14.0, rect.center().y), Align2::RIGHT_CENTER, value, semi(15.0), color);
 }
-pub fn temp_card(ui: &Ui, rect: Rect, title: &str, t: Option<f32>) {
-    glass::panel(ui.painter(), rect, 18.0, clear(0.3));
+/// One line without a box, so only the apps below look like cards. In line with the text of the gauges.
+pub fn temp_line(ui: &Ui, rect: Rect, title: &str, t: Option<f32>) {
     let (l, r) = (pos2(rect.left() + 18.0, rect.center().y), pos2(rect.right() - 18.0, rect.center().y));
     ui.painter().text(l, Align2::LEFT_CENTER, title, reg(12.5), MUTED);
     match t { Some(t) => ui.painter().text(r, Align2::RIGHT_CENTER, format!("{t:.0} °C"), semi(18.0), heat(Some(t))), None => ui.painter().text(r, Align2::RIGHT_CENTER, "–", reg(12.5), MUTED) };
 }
 pub fn low(l: Level) -> Color32 { match l { Level::Fine => TEXT, Level::Low => GOLD, Level::Full => RED } }
-/// One drive, 54 points high.
-pub fn disk_card(ui: &Ui, rect: Rect, d: &Disk, lift: f32) {
+/// One drive without a box, 40 points high. Lights up under the mouse.
+pub fn disk_line(ui: &Ui, rect: Rect, d: &Disk, lift: f32) {
     let p = ui.painter();
-    glass::panel(p, rect, 18.0, clear(0.3 + lift * 0.7));
-    let r = rect.shrink2(vec2(18.0, 11.0));
+    if lift > 0.0 { p.rect_filled(rect, 14, Color32::from_white_alpha((lift * 16.0) as u8)); }
+    let r = rect.shrink2(vec2(18.0, 5.0));
     p.text(r.left_top() + vec2(0.0, 2.0), Align2::LEFT_TOP, format!("Disk {}:", d.letter), reg(12.5), MUTED);
     let of = format!("of {}", disks::size(d.total));
     let right = if rect.width() < 230.0 { r.right() } else { p.text(r.right_top() + vec2(0.0, 2.0), Align2::RIGHT_TOP, of, reg(12.5), MUTED).left() - 6.0 };

@@ -3,6 +3,13 @@ import '@fontsource-variable/inter';
 import { Image } from 'astro:assets';
 import icon from '../assets/icon.png';
 import shot from '../assets/screenshot.png';
+import Logo from '../components/Logo.astro';
+// The last version somebody uploaded to VirusTotal, with what it really said. Update it with every upload.
+import scan from '../scan.json';
+
+const code = 'https://github.com/ionutanin/leaguecloser';
+const report = `https://www.virustotal.com/gui/file/${scan.sha256}`;
+const found = scan.alarms.length;
 
 const about = 'A small Windows app that shows what League of Legends and Mobalytics use, closes everything they leave running, and warns when a full disk is what makes games stall.';
 const does = [
@@ -17,6 +24,13 @@ const safe = [
   ['Your history stays with you', 'Your settings and the list of games and apps that froze are saved only on your own PC.'],
   ['It goes online for one thing', 'It asks this website for a newer version, over an encrypted connection.'],
   ['Updates are checked', 'Each one carries a digital signature. If it does not match, the app refuses the update.'],
+];
+// The newest first. The same as in CHANGELOG.md.
+const news = [
+  ['1.8.3', 'Asks at the first start whether to start with Windows and make a shortcut. The apps stand out more from the numbers above them.'],
+  ['1.8.2', 'Makes a shortcut on the desktop.'],
+  ['1.8.1', 'Shows what League Closer itself uses.'],
+  ['1.8.0', 'Shows free disk space, and keeps working after the PC wakes up.'],
 ];
 ---
 <!doctype html>
@@ -40,6 +54,11 @@ const safe = [
           <p class="lead">{about}</p>
           <a class="get" id="get" href="/LeagueCloser.exe" download>Download for Windows</a>
           <p class="facts" id="facts">Windows 10 and 11, 64&#8209;bit. One file, nothing to install. No account, no ads, no tracking.</p>
+          <ul class="proof">
+            <li><a href="#safe"><Logo name="shield" />Private, signed updates</a></li>
+            <li><a href={code}><Logo name="github" />Source code on GitHub</a></li>
+            <li><a href="#scan"><Logo name="virustotal" />VirusTotal results</a></li>
+          </ul>
         </div>
         <Image class="shot" src={shot} alt="The League Closer window: free CPU and RAM, GPU temperature, free disk space, and a card each for League of Legends and Mobalytics with Start and Close buttons" widths={[460, 920]} sizes="(max-width: 520px) 88vw, 440px" loading="eager" />
       </section>
@@ -54,9 +73,10 @@ const safe = [
       <section aria-labelledby="first">
         <h2 id="first">The first start</h2>
         <ol>
-          <li>Put the file where you want to keep it, then open it. It makes a shortcut on your desktop.</li>
+          <li>Put the file where you want to keep it, then open it.</li>
           <li>Windows may say that it protected your PC. It says this about new apps that few people have downloaded yet, not because it found something. Choose <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
-          <li>It starts with Windows, which you can switch off in the app. It looks for new versions while its window is open, and only updates when you click.</li>
+          <li>It asks whether to start with Windows and make a shortcut on the desktop. Nothing is set up before you click <strong>Done</strong>.</li>
+          <li>It looks for new versions while its window is open, and only updates when you click.</li>
         </ol>
       </section>
 
@@ -68,18 +88,48 @@ const safe = [
         <p class="note">This website uses no cookies. Like most web servers, it keeps a log of visits and downloads with the IP address, and deletes it after about two weeks.</p>
       </section>
 
+      <section aria-labelledby="source">
+        <h2 id="source">See for yourself</h2>
+        <p>The complete source code is public, so anyone can read what the app does or build it.</p>
+        <p class="links"><a class="link" href={code}><Logo name="github" />Read the code</a> <a class="link" href={`${code}/issues`}><Logo name="github" />Report a problem</a></p>
+      </section>
+
+      <section aria-labelledby="scan">
+        <h2 id="scan">What virus scanners say</h2>
+        <p>VirusTotal checks a file with many scanners at once. For version {scan.version}, on {scan.date}, {scan.scanners - found} of {scan.scanners} found nothing.{found > 0 && ` ${found} raised an alarm: ${scan.alarms.join(' and ')}.`}</p>
+        {found > 0 && <p>We believe {found > 1 ? 'these alarms are' : 'this alarm is'} wrong{scan.reported && `, and reported the file to ${scan.reported}`}. The app is new, few people have it, and it does things that harmful programs do too: it closes other programs, can start with Windows, and updates itself. You do not have to take our word for it: the code shows what each of these does.</p>}
+        <p class="links"><a class="link" href={report}><Logo name="virustotal" />Open the full report</a></p>
+      </section>
+
       <section aria-labelledby="check">
         <h2 id="check">Is your file the original?</h2>
-        <p>In PowerShell, type <code>Get-FileHash</code>, a space and the file. The result must be the same as here.</p>
+        <p>Only download League Closer from this website. We do not offer it anywhere else.</p>
+        <p>To check a file, open PowerShell and type <code>Get-FileHash</code>, a space and the file. The result must be the same as here.</p>
         <p class="sum" id="sum" hidden>SHA-256 of this version: <code></code></p>
       </section>
 
       <section aria-labelledby="vanguard">
         <h2 id="vanguard">Riot Vanguard keeps running</h2>
-        <p>League Closer never closes Vanguard and never touches the memory of a game. During a match it asks before it closes anything of League.</p>
+        <p>League Closer never closes Vanguard and never touches the memory of a game. During a match it asks before it closes anything of League. Riot Games has not reviewed or approved the app.</p>
+      </section>
+
+      <section aria-labelledby="more">
+        <h2 id="more">Questions</h2>
+        <details><summary>What does my PC need?</summary><p>Windows 10 or 11, 64&#8209;bit, and a graphics driver with OpenGL, which nearly every PC has. Nothing else has to be installed.</p></details>
+        <details><summary>How do I remove it?</summary><p>Switch off <strong>Start with Windows</strong> in the app, choose <strong>Quit</strong> from its icon near the clock, then delete the file and the shortcut. Settings and history are in <code>%LOCALAPPDATA%\LeagueCloser</code>, which you can delete too.</p></details>
+        <details><summary>Does it need administrator rights?</summary><p>No. Only if a program you want to close runs as administrator, the app offers to restart with those rights, and Windows asks you first.</p></details>
+        <details><summary>What does it cost?</summary><p>Nothing.</p></details>
+      </section>
+
+      <section aria-labelledby="news">
+        <h2 id="news">What is new</h2>
+        <dl class="news">
+          {news.map(([version, what]) => <div><dt>{version}</dt><dd>{what}</dd></div>)}
+        </dl>
+        <p class="links"><a class="link" href={`${code}/blob/main/CHANGELOG.md`}><Logo name="github" />All versions</a></p>
       </section>
     </main>
-    <footer>League Closer is not made or endorsed by Riot Games, Mobalytics or Overwolf. Their names belong to them.</footer>
+    <footer>League Closer is not made or endorsed by Riot Games, Mobalytics or Overwolf. Their names belong to them, as do the names and logos of GitHub and VirusTotal.</footer>
 
     <script>
       const facts = document.getElementById('facts')!;
@@ -132,6 +182,18 @@ const safe = [
   .get:hover { background: #8be7ff; }
   .get:focus-visible { outline: 3px solid #ffcd6e; outline-offset: 4px; }
   .facts { margin-top: 0.95rem; font-size: 0.9375rem; color: var(--muted); min-height: 3em; }
+  .proof { list-style: none; padding: 0; margin-top: 1.25rem; display: flex; flex-wrap: wrap; gap: 0.6rem; }
+  .proof a, .link {
+    display: inline-flex; align-items: center; gap: 0.55rem; padding: 0.55rem 0.95rem; border-radius: 999px; font-size: 0.9375rem; line-height: 1.25;
+    color: var(--text); background: rgb(12 15 32 / 0.55); border: 1px solid var(--line); text-decoration: none; transition: border-color 0.15s;
+  }
+  .proof a:hover, .link:hover { border-color: var(--cyan); }
+  .proof a:focus-visible, .link:focus-visible, summary:focus-visible { outline: 3px solid #ffcd6e; outline-offset: 3px; }
+  .proof svg, .link svg { flex: none; }
+  .links { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 1.25rem; }
+  details { border-top: 1px solid var(--line); max-width: 44rem; }
+  summary { padding-block: 0.85rem; font-weight: 600; cursor: pointer; }
+  details p { color: var(--muted); padding-bottom: 1.1rem; }
   .shot { width: 100%; height: auto; border-radius: 14px; border: 1px solid var(--line); box-shadow: 0 30px 80px rgb(0 0 0 / 0.5); }
   dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.75rem 3rem; }
   dl > div { border-top: 1px solid var(--line); padding-top: 1rem; }
@@ -142,6 +204,8 @@ const safe = [
   li::marker { color: var(--text); font-weight: 600; }
   strong { color: var(--text); font-weight: 600; }
   section > p { max-width: 44rem; }
+  section > p + p { margin-top: 0.75rem; }
+  section > .links { margin-top: 1.25rem; }
   .sum { margin-top: 1rem; font-size: 0.875rem; }
   .note { margin-top: 1.75rem; font-size: 0.9375rem; }
   code { font-family: Consolas, ui-monospace, monospace; overflow-wrap: anywhere; color: var(--text); }

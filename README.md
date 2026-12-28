@@ -2,23 +2,59 @@
 
 A small Windows app that shows what League of Legends and Mobalytics use, closes everything they leave running, and warns when a full disk is what makes games stall. It waits near the clock and uses next to nothing there.
 
-**Download:** [leaguecloser.devx.ro](https://leaguecloser.devx.ro/), for Windows 10 and 11, 64-bit. One file, nothing to install.
+**Download:** [leaguecloser.devx.ro](https://leaguecloser.devx.ro/), for Windows 10 and 11, 64-bit. One file, nothing to install. That website is the only place that offers it.
+
+[What is new](CHANGELOG.md) · [Report a problem](https://github.com/ionutanin/leaguecloser/issues) · [VirusTotal report](https://www.virustotal.com/gui/file/641252e140382e6b8db62d5008b2c8afb038b197d2dcf822940cd3de4b681d7b)
 
 ![The League Closer window](web/src/assets/screenshot.png)
+
+## What it does
+
+- **Closes it all with one click**: League of Legends, TFT, the Riot Client, Mobalytics and Overwolf, including the parts that keep running after you quit.
+- **Shows what slows the PC down**: free CPU and RAM, GPU temperature, and the other open apps that use a lot.
+- **Warns when a disk is nearly full**, before a game runs out of room and stalls.
+- **Stays light**: it waits near the clock and uses next to nothing there.
+
+## The first start
+
+1. Put the file where you want to keep it, then open it.
+2. Windows may say that it protected your PC. It says this about new apps that few people have downloaded yet, not because it found something. Choose **More info**, then **Run anyway**.
+3. It asks whether to start with Windows and make a shortcut on the desktop. Nothing is set up before you click **Done**.
+4. It looks for new versions while its window is open, and only updates when you click.
 
 ## Is it safe?
 
 - **It collects no data.** No account, no ads, no tracking. It goes online only to ask `leaguecloser.devx.ro` for a newer version: see `src/update.rs` and `fetch` in `src/sys.rs`.
 - **Settings and history stay on your PC**, in `%LOCALAPPDATA%\LeagueCloser`.
 - **Updates are signed.** The app refuses one that does not match the key in `assets/update-key.txt`, and it only updates when you click.
-- **Riot Vanguard is never closed**, and the memory of a game is never touched. `src/rules.rs` decides what belongs to which app and what is left alone, with a test for each case.
+- **Nothing is set up without asking.** The first start asks before it makes a shortcut or starts with Windows.
+- **Riot Vanguard is never closed**, and the memory of a game is never touched. `src/rules.rs` decides what belongs to which app and what is left alone, with a test for each case. Riot Games has not reviewed or approved the app.
 - **It needs no administrator rights** for normal use.
+
+### What virus scanners say
+
+[VirusTotal](https://www.virustotal.com/gui/file/641252e140382e6b8db62d5008b2c8afb038b197d2dcf822940cd3de4b681d7b) checks a file with many scanners at once. For version 1.8.2, on 28 December 2026, 67 of 69 found nothing. 2 raised an alarm: Microsoft and SecureAge.
+
+We believe these alarms are wrong, and reported the file to Microsoft on 29 December 2026. The app is new, few people have it, and it does things that harmful programs do too. Here is where to read what each of them does:
+
+| What it does | Why | Where |
+|---|---|---|
+| Closes other programs | That is what it is for | `src/rules.rs` decides which, `src/sys.rs` does it |
+| Starts with Windows | Only if you want it, with a checkbox | `autostart` in `src/sys.rs`, `setup` in `src/ui.rs` |
+| Updates itself | Only when you click, and only with a valid signature | `src/update.rs` |
+| Starts apps with normal rights | So that League does not get administrator rights when this app has them | `start` in `src/sys.rs` |
+
+### Is your file the original?
 
 To check your download, compare its SHA-256 with the one on the website:
 
 ```powershell
 Get-FileHash .\LeagueCloser-*.exe
 ```
+
+## Remove it
+
+Switch off **Start with Windows** in the app, choose **Quit** from its icon near the clock, then delete the file and the shortcut. Settings and history are in `%LOCALAPPDATA%\LeagueCloser`, which you can delete too.
 
 ## Build it yourself
 
@@ -40,4 +76,4 @@ The result is `target\release\LeagueCloser.exe`. It will not have the same SHA-2
 
 ## Names and licences
 
-League Closer is not made or endorsed by Riot Games, Mobalytics or Overwolf. Their names and logos belong to them. The font is [Inter](https://github.com/rsms/inter), under the SIL Open Font License in `assets/Inter-LICENSE.txt`.
+League Closer is not made or endorsed by Riot Games, Mobalytics or Overwolf. Their names and logos belong to them, as do those of GitHub and VirusTotal. The font is [Inter](https://github.com/rsms/inter), under the SIL Open Font License in `assets/Inter-LICENSE.txt`.
