@@ -96,10 +96,17 @@ fn run(hidden: bool, elevated: bool) -> eframe::Result {
 
     let img = image::load_from_memory(include_bytes!("../assets/icon.png")).unwrap().into_rgba8();
     let icon = IconData { width: img.width(), height: img.height(), rgba: img.into_raw() };
-    let opts = eframe::NativeOptions {
+    #[cfg_attr(not(feature = "side-by-side"), allow(unused_mut))]
+    let mut opts = eframe::NativeOptions {
         viewport: ViewportBuilder::default().with_title("League Closer").with_inner_size([600.0, 820.0]).with_min_inner_size([500.0, 290.0]).with_icon(icon).with_window_level(ui::level(set.on_top)),
         centered: true, vsync: false, ..Default::default()
     };
+    // Tests can run on another screen without getting in the way: "x,y" in points.
+    #[cfg(feature = "side-by-side")]
+    if let Some((x, y)) = std::env::var("LC_AT").ok().and_then(|a| { let (x, y) = a.split_once(',')?; Some((x.parse::<f32>().ok()?, y.parse::<f32>().ok()?)) }) {
+        opts.centered = false;
+        opts.viewport = opts.viewport.with_position([x, y]).with_active(false);
+    }
     eframe::run_native("League Closer", opts, Box::new(move |cc| {
         let mut f = FontDefinitions::default();
         f.font_data.insert("inter".into(), Arc::new(FontData::from_static(include_bytes!("../assets/Inter-Regular.otf"))));
