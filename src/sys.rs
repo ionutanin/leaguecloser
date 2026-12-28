@@ -314,6 +314,51 @@ mod imp {
         }
     }
 
+    /// The desktop of this user, also when OneDrive or a company has moved it. A test copy only has one when it is given one.
+    pub fn desktop() -> Option<std::path::PathBuf> {
+        use std::os::windows::ffi::OsStringExt;
+        if cfg!(feature = "side-by-side") { return std::env::var_os("LC_DESKTOP").map(Into::into); }
+        unsafe {
+            let mut p: *mut u16 = std::ptr::null_mut();
+            let ok = windows_sys::Win32::UI::Shell::SHGetKnownFolderPath(&windows_sys::Win32::UI::Shell::FOLDERID_Desktop, 0, std::ptr::null_mut(), &mut p) == 0 && !p.is_null();
+            let d = ok.then(|| { let n = (0..).take_while(|i| *p.add(*i) != 0).count(); std::ffi::OsString::from_wide(std::slice::from_raw_parts(p, n)).into() });
+            // Also after an error, as Windows asks.
+            windows_sys::Win32::System::Com::CoTaskMemFree(p as *const _);
+            d
+        }
+    }
+    /// Makes or replaces a shortcut. Not on the UI thread. windows-sys has no COM interfaces, so the methods are called by
+    /// their place in the table, which never changes for a published interface.
+    pub fn make_link(link: &std::path::Path, exe: &std::path::Path) -> bool {
+        use std::{ffi::c_void, os::windows::ffi::OsStrExt, ptr::null_mut};
+        use windows_sys::{core::{GUID, HRESULT}, Win32::System::Com::*};
+        type Obj = *mut c_void;
+        const LINK: GUID = GUID::from_u128(0x000214F9_0000_0000_C000_000000000046); // IShellLinkW
+        const FILE: GUID = GUID::from_u128(0x0000010B_0000_0000_C000_000000000046); // IPersistFile
+        let w = |p: &std::path::Path| p.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+        let (Some(dir), to, at) = (exe.parent().map(w), w(exe), w(link)) else { return false };
+        unsafe fn method(o: Obj, n: usize) -> *const c_void { *(*(o as *const *const *const c_void)).add(n) }
+        unsafe fn release(o: Obj) { std::mem::transmute::<*const c_void, unsafe extern "system" fn(Obj) -> u32>(method(o, 2))(o); }
+        unsafe fn set(o: Obj, n: usize, s: &[u16]) -> HRESULT { std::mem::transmute::<*const c_void, unsafe extern "system" fn(Obj, *const u16) -> HRESULT>(method(o, n))(o, s.as_ptr()) }
+        unsafe {
+            let com = CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32) >= 0;
+            let (mut l, mut f): (Obj, Obj) = (null_mut(), null_mut());
+            let mut ok = false;
+            if CoCreateInstance(&windows_sys::Win32::UI::Shell::ShellLink, null_mut(), CLSCTX_INPROC_SERVER, &LINK, &mut l) >= 0 && !l.is_null() {
+                // SetPath and SetWorkingDirectory. The picture is the one of the .exe.
+                if set(l, 20, &to) >= 0 && set(l, 9, &dir) >= 0
+                    && std::mem::transmute::<*const c_void, unsafe extern "system" fn(Obj, *const GUID, *mut Obj) -> HRESULT>(method(l, 0))(l, &FILE, &mut f) >= 0 && !f.is_null() {
+                    // Save
+                    ok = std::mem::transmute::<*const c_void, unsafe extern "system" fn(Obj, *const u16, BOOL) -> HRESULT>(method(f, 6))(f, at.as_ptr(), 1) >= 0;
+                    release(f);
+                }
+                release(l);
+            }
+            if com { CoUninitialize(); }
+            ok
+        }
+    }
+
     /// Starts an app the way its own shortcut does, and always with normal rights.
     pub fn start(s: &crate::apps::Start, name: &str) -> Result<(), String> {
         let (exe, args) = (&s.exe, s.args);
@@ -781,6 +826,8 @@ mod imp {
     pub fn start(_: &crate::apps::Start, _: &str) -> Result<(), String> { *P.lock().unwrap() = None; Ok(()) }
     pub fn fit_on_screen() -> bool { true }
     pub fn may_save() -> bool { true }
+    pub fn desktop() -> Option<std::path::PathBuf> { None }
+    pub fn make_link(_: &std::path::Path, _: &std::path::Path) -> bool { false }
     pub fn autostart(_: bool) -> bool { true }
     pub fn autostart_blocked() -> bool { false }
     pub fn autostart_unblock() {}

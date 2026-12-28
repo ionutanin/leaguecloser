@@ -10,6 +10,7 @@ mod others;
 mod panes;
 mod rules;
 mod settings;
+mod shortcut;
 mod sys;
 mod tray;
 mod ui;
@@ -76,6 +77,7 @@ fn run(hidden: bool, elevated: bool) -> eframe::Result {
     let set = settings::load();
     // Restarted as administrator, this can be another account. That one did not ask for it.
     let trouble = (!elevated && !sys::autostart(set.autostart)).then_some(ui::NO_AUTOSTART);
+    shortcut::check();
     let shared = Arc::new(worker::Shared::default());
     let (tx, rx) = mpsc::channel();
     let flags = Arc::new(worker::Flags { hidden: AtomicBool::new(hidden), background: AtomicBool::new(false), seen: AtomicBool::new(false), page: AtomicUsize::new(worker::HOME) });

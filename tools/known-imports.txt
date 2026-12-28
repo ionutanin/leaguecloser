@@ -234,6 +234,7 @@ ntdll.dll!NtWriteFile
 ntdll.dll!RtlNtStatusToDosError
 ole32.dll!CoCreateInstance
 ole32.dll!CoInitializeEx
+ole32.dll!CoTaskMemFree
 ole32.dll!CoUninitialize
 ole32.dll!OleInitialize
 ole32.dll!RegisterDragDrop
@@ -256,6 +257,7 @@ opengl32.dll!wglShareLists
 shell32.dll!DragFinish
 shell32.dll!DragQueryFileW
 shell32.dll!IsUserAnAdmin
+shell32.dll!SHGetKnownFolderPath
 shell32.dll!ShellExecuteW
 shell32.dll!Shell_NotifyIconW
 shlwapi.dll!AssocQueryStringW
