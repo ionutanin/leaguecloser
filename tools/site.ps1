@@ -5,6 +5,7 @@
 param([switch]$NoDeploy, [string]$Server, [string]$Folder = '/var/www/leaguecloser', [string]$Distro = 'Ubuntu')
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
+if (-not $Server -and -not $NoDeploy) { $Server = [IO.File]::ReadAllText("$PSScriptRoot\server.txt").Trim() } # not in Git
 function Step($what, [scriptblock]$do) { "== $what"; & $do; if ($LASTEXITCODE) { throw "Stopped: $what did not work." } }
 Step 'Build' { wsl.exe -d $Distro --cd $root -- bash tools/site-build.sh }
 $html = [IO.File]::ReadAllText("$root\web\dist\index.html")

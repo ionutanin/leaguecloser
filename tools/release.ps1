@@ -8,6 +8,8 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 Set-Location $root
 if (-not $Dist) { $Dist = "$root\dist" }
+# The name of the server in the SSH settings of this PC. Not in Git.
+if (-not $Server -and -not $NoDeploy) { $Server = [IO.File]::ReadAllText("$PSScriptRoot\server.txt").Trim() }
 if (-not (Get-Command cargo -EA SilentlyContinue)) { $env:Path += ";$env:USERPROFILE\.cargo\bin" }
 # Not to be felt in a game.
 [Diagnostics.Process]::GetCurrentProcess().PriorityClass = 'Idle'
@@ -20,13 +22,18 @@ if (-not $NoDeploy -and [IO.File]::ReadAllText($public) -notmatch '^\s*[0-9a-f]{
 "League Closer $version"
 Step 'Tests' { cargo test --offline --quiet }
 Step 'Lint' { cargo clippy --offline --all-targets --quiet --target-dir target\lint }
-Step 'Build' { cargo build --offline --release --quiet }
+# Without the folders of this PC in the .exe. Added to the flags in .cargo\config.toml, not in place of them.
+$cut = "target.x86_64-pc-windows-msvc.rustflags=['--remap-path-prefix=$env:USERPROFILE=~','--remap-path-prefix=$root=.','-Clink-arg=/PDBALTPATH:%_PDB%']"
+Step 'Build' { cargo build --offline --release --quiet --config $cut }
 Step 'Windows 10 check' { powershell -NoProfile -ExecutionPolicy Bypass -File tools\check-exe.ps1 target\release\LeagueCloser.exe }
 $name = "LeagueCloser-$version.exe"
 New-Item -ItemType Directory -Force $Dist | Out-Null
 Copy-Item target\release\LeagueCloser.exe "$Dist\$name" -Force
 $sha = (Get-FileHash "$Dist\$name" -Algorithm SHA256).Hash.ToLower()
 "$Dist\$name  $sha"
+# Stops when Defender finds something.
+$defender = "$env:ProgramFiles\Windows Defender\MpCmdRun.exe"
+Step 'Virus scan' { & $defender -Scan -ScanType 3 -File "$Dist\$name" -DisableRemediation }
 if ($NoDeploy) { return }
 
 $sign = @{ Version = $version; Dist = $Dist }

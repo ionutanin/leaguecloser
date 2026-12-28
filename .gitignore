@@ -9,6 +9,8 @@
 *.key
 *.pfx
 *.pem
+# The name of the server, only for the developer
+/tools/server.txt
 
 # The download page: built again from web/ at any time
 /web/node_modules/

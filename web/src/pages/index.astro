@@ -11,6 +11,13 @@ const does = [
   ['Know when the disk is full', 'Free space on every drive, with a warning before a game runs out of room and stalls.'],
   ['Light enough to forget', 'It waits near the clock and uses next to nothing there.'],
 ];
+// Every line here must stay true for the app and for the server.
+const safe = [
+  ['The app collects no data', 'No account, no ads, no tracking. What it sees on your PC is never sent anywhere.'],
+  ['Your history stays with you', 'Your settings and the list of games and apps that froze are saved only on your own PC.'],
+  ['It goes online for one thing', 'It asks this website for a newer version, over an encrypted connection.'],
+  ['Updates are checked', 'Each one carries a digital signature. If it does not match, the app refuses the update.'],
+];
 ---
 <!doctype html>
 <html lang="en">
@@ -32,7 +39,7 @@ const does = [
           <h1>League Closer</h1>
           <p class="lead">{about}</p>
           <a class="get" id="get" href="/LeagueCloser.exe" download>Download for Windows</a>
-          <p class="facts" id="facts">Windows 10 and 11, 64&#8209;bit. One file, nothing to install.</p>
+          <p class="facts" id="facts">Windows 10 and 11, 64&#8209;bit. One file, nothing to install. No account, no ads, no tracking.</p>
         </div>
         <Image class="shot" src={shot} alt="The League Closer window: free CPU and RAM, GPU temperature, free disk space, and a card each for League of Legends and Mobalytics with Start and Close buttons" widths={[460, 920]} sizes="(max-width: 520px) 88vw, 440px" loading="eager" />
       </section>
@@ -48,15 +55,28 @@ const does = [
         <h2 id="first">The first start</h2>
         <ol>
           <li>Put the file where you want to keep it, then open it. It makes a shortcut on your desktop.</li>
-          <li>Windows may say that it protected your PC, because the app has no paid signing certificate yet. Choose <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
+          <li>Windows may say that it protected your PC. It says this about new apps that few people have downloaded yet, not because it found something. Choose <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
           <li>It starts with Windows, which you can switch off in the app. It looks for new versions while its window is open, and only updates when you click.</li>
         </ol>
       </section>
 
       <section aria-labelledby="safe">
-        <h2 id="safe">Riot Vanguard keeps running</h2>
-        <p>League Closer never closes Vanguard and never touches the memory of a game. During a match it asks before it closes anything of League.</p>
+        <h2 id="safe">Private and safe</h2>
+        <dl>
+          {safe.map(([what, how]) => <div><dt>{what}</dt><dd>{how}</dd></div>)}
+        </dl>
+        <p class="note">This website uses no cookies. Like most web servers, it keeps a log of visits and downloads with the IP address, and deletes it after about two weeks.</p>
+      </section>
+
+      <section aria-labelledby="check">
+        <h2 id="check">Is your file the original?</h2>
+        <p>In PowerShell, type <code>Get-FileHash</code>, a space and the file. The result must be the same as here.</p>
         <p class="sum" id="sum" hidden>SHA-256 of this version: <code></code></p>
+      </section>
+
+      <section aria-labelledby="vanguard">
+        <h2 id="vanguard">Riot Vanguard keeps running</h2>
+        <p>League Closer never closes Vanguard and never touches the memory of a game. During a match it asks before it closes anything of League.</p>
       </section>
     </main>
     <footer>League Closer is not made or endorsed by Riot Games, Mobalytics or Overwolf. Their names belong to them.</footer>
@@ -123,6 +143,7 @@ const does = [
   strong { color: var(--text); font-weight: 600; }
   section > p { max-width: 44rem; }
   .sum { margin-top: 1rem; font-size: 0.875rem; }
+  .note { margin-top: 1.75rem; font-size: 0.9375rem; }
   code { font-family: Consolas, ui-monospace, monospace; overflow-wrap: anywhere; color: var(--text); }
   footer { border-top: 1px solid var(--line); padding-block: 1.5rem 2.5rem; font-size: 0.875rem; color: var(--muted); }
   @media (max-width: 52rem) { .top, dl { grid-template-columns: minmax(0, 1fr); } .shot { max-width: 27.5rem; } }
