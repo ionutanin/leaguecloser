@@ -1,6 +1,6 @@
 //! Turns cumulative CPU counters into percentages.
 use crate::sys::{Pc, Raw};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 /// A process counts as maxed out here; a fully busy thread measures just under 100.
@@ -20,11 +20,18 @@ pub struct Meter {
 
 pub fn percent(used_100ns: u64, wall: Duration) -> f32 { (used_100ns as f64 * 100.0 / (wall.as_nanos() as f64 / 100.0)) as f32 }
 
+/// The average of the last ten measurements. Windows counts in steps, so one second of a very light program often reads as nothing at all.
+pub fn calm(last: &mut VecDeque<f32>, now: Option<f32>) -> Option<f32> {
+    last.extend(now);
+    if last.len() > 10 { last.pop_front(); }
+    (!last.is_empty()).then(|| last.iter().sum::<f32>() / last.len() as f32)
+}
+
 impl Meter {
-    pub fn update(&mut self, now: Instant, list: &[Raw], pc: Option<Pc>) {
+    pub fn update<'a>(&mut self, now: Instant, list: impl IntoIterator<Item = &'a Raw>, pc: Option<Pc>) {
         // Short windows give jumpy numbers, so wait for a full one.
         let wall = match self.at { Some(t) if now - t < MIN_WINDOW => return, Some(t) => Some(now - t), None => None };
-        let cur: HashMap<u32, (u64, u64)> = list.iter().filter_map(|p| Some((p.pid, p.times?))).collect();
+        let cur: HashMap<u32, (u64, u64)> = list.into_iter().filter_map(|p| Some((p.pid, p.times?))).collect();
         if let Some(wall) = wall {
             // A different start time means the PID was reused.
             self.procs = cur.iter().filter_map(|(pid, (start, t))| {
@@ -63,5 +70,10 @@ mod tests {
         assert!(m.share(&[raw(1, 5, 0)]).is_some());
         m.all = 400.0; assert_eq!(m.share(&[raw(1, 5, 0), raw(2, 5, 0), raw(3, 9, 0)]), Some(87.5)); assert_eq!(m.share(&[]), Some(0.0));
         assert_eq!(Meter::default().share(&[]), None);
+        // Nothing in most seconds, a step in some: never shown as nothing.
+        let mut l = VecDeque::new(); assert_eq!(calm(&mut l, None), None);
+        for i in 0..100 { assert!(calm(&mut l, Some(if i % 5 == 0 { 0.2 } else { 0.0 })).is_some_and(|c| c > 0.0 && c <= 0.2)); }
+        // The effort of starting is forgotten after ten.
+        for _ in 0..10 { calm(&mut l, Some(5.0)); } assert_eq!((calm(&mut l, None), l.len()), (Some(5.0), 10));
     }
 }

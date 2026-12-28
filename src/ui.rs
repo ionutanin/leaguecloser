@@ -68,6 +68,17 @@ fn meters(ui: &Ui, r: Rect, a: &AppView, pc: Option<sys::Pc>) {
 }
 /// How much of the RAM of the PC an app uses, in percent.
 fn share(a: &AppView, pc: Option<sys::Pc>) -> Option<f32> { pc.filter(|p| p.mem_total > 0).map(|p| a.mem as f32 * 100.0 / p.mem_total as f32) }
+type Own = Option<(Option<f32>, u64)>;
+/// What League Closer itself uses, small, so nobody has to wonder.
+fn uses(ui: &Ui, at: Pos2, own: Own, room: f32) {
+    let Some((cpu, m)) = own else { return };
+    // Windows misses work this short, and it is never really nothing.
+    let text = format!("League Closer:  {} CPU  ·  {} RAM", cpu.map_or("–".into(), |c| share_text(c.max(0.01))), mem(m));
+    clipped(ui, at, &text, reg(12.5), MUTED, room);
+    let resp = ui.interact(Rect::from_min_size(at, vec2(room.min(width(ui, &text, reg(12.5))), 16.0)), Id::new("own use"), Sense::hover());
+    resp.widget_info(|| WidgetInfo::labeled(WidgetType::Label, true, &text));
+    resp.on_hover_text("What this app uses itself. CPU is its share of the whole PC over the last seconds.");
+}
 fn status(a: &AppView) -> (String, Color32) {
     let n = a.procs.len();
     if a.restarting { (if n == 0 { "Starting…" } else { "Restarting…" }.into(), GOLD) } else if a.risky() { (format!("Match running  ·  {}", count(n)), VIOLET) }
@@ -366,13 +377,13 @@ impl App {
         if Btn::new("all", &text).size(15.0).look(Look::Red).enabled(on || a.restarting).show(ui, Rect::from_min_size(pos2(r.right() - w, r.top()), vec2(w, 48.0))) { self.close(i, a); }
     }
 
-    fn new_version(&mut self, ui: &mut Ui, tiny: bool) {
+    fn new_version(&mut self, ui: &mut Ui, tiny: bool, own: Own) {
         let status = self.update.lock().unwrap().clone();
         let (r, failed, busy) = match &status {
-            update::Status::None => return self.check_row(ui, tiny, "", MUTED, false),
-            update::Status::Checking => return self.check_row(ui, tiny, "Checking…", MUTED, true),
-            update::Status::Newest(at) => return self.check_row(ui, tiny, &format!("Newest version, checked at {at}"), MUTED, false),
-            update::Status::Silent => return self.check_row(ui, tiny, "The update server did not answer", RED, false),
+            update::Status::None => return self.check_row(ui, tiny, own, "", MUTED, false),
+            update::Status::Checking => return self.check_row(ui, tiny, own, "Checking…", MUTED, true),
+            update::Status::Newest(at) => return self.check_row(ui, tiny, own, &format!("Newest version, checked at {at}"), MUTED, false),
+            update::Status::Silent => return self.check_row(ui, tiny, own, "The update server did not answer", RED, false),
             update::Status::Ready(r) => (r.version.clone(), None, false),
             update::Status::Loading(r) => (r.version.clone(), None, true),
             update::Status::Failed(r, why) => (r.version.clone(), Some(*why), false),
@@ -382,13 +393,16 @@ impl App {
         let text = if busy { format!("Updating to {r}…") } else { format!("Update to {r}") };
         if Btn::new("update", &text).size(14.5).look(Look::New).enabled(!busy).show(ui, rect) { update::install_now(&self.update, &self.ask); }
         ui.add_space(4.0);
+        if !tiny { let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 16.0), Sense::hover()); uses(ui, r.left_top() + vec2(4.0, 1.0), own, r.width() - 8.0); }
     }
     /// Shown while there is nothing to install. The smallest screens have no room for it.
-    fn check_row(&mut self, ui: &mut Ui, tiny: bool, text: &str, color: Color32, busy: bool) {
+    fn check_row(&mut self, ui: &mut Ui, tiny: bool, own: Own, text: &str, color: Color32, busy: bool) {
         if tiny { return; }
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
         let btn = Rect::from_min_size(pos2(rect.right() - 160.0, rect.top()), vec2(160.0, 32.0));
-        clipped(ui, pos2(rect.left() + 4.0, rect.top() + 8.0), text, reg(12.5), color, btn.left() - rect.left() - 14.0);
+        let room = btn.left() - rect.left() - 14.0;
+        if !text.is_empty() { clipped(ui, pos2(rect.left() + 4.0, rect.top()), text, reg(12.5), color, room); }
+        uses(ui, pos2(rect.left() + 4.0, rect.top() + if text.is_empty() { 8.0 } else { 17.0 }), own, room);
         if Btn::new("check updates", "Check for updates").size(13.0).enabled(!busy).show(ui, btn) { update::check_now(&self.update, &self.ask); }
     }
     /// Whatever went wrong, with a way out where there is one.
@@ -533,7 +547,7 @@ impl eframe::App for App {
             Some(i) => self.page_head(ui, &v, i, tiny),
         });
         TopBottomPanel::bottom("foot").frame(bare().inner_margin(Margin { left: 20, right: 20, top: if page.is_some() { 10 } else if tiny { 0 } else { 8 }, bottom: if low { 12 } else { 20 } })).show_separator_line(false).show(ctx, |ui| match page {
-            None => { ui.set_width(ui.available_width()); self.problems(ui, &v, None); self.new_version(ui, tiny); }
+            None => { ui.set_width(ui.available_width()); self.problems(ui, &v, None); self.new_version(ui, tiny, v.own); }
             Some(i) => self.page_foot(ui, &v, i, tiny),
         });
         CentralPanel::default().frame(bare().inner_margin(Margin { left: 20, right: 6, top: if page.is_some() { 0 } else { 2 }, bottom: 0 })).show(ctx, |ui| match page { None => self.cards(ui, &v), Some(i) => self.rows(ui, &v, i) });

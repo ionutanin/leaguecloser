@@ -15,7 +15,7 @@ pub struct AppView { pub procs: Vec<sys::Raw>, /** Share of the whole PC, 0 to 1
 impl AppView { pub fn risky(&self) -> bool { self.procs.iter().any(|p| p.risky) } }
 /// One complete picture of the moment. It never changes: the worker replaces it, and everyone else shares it.
 #[derive(Default)]
-pub struct View { pub loaded: bool, pub apps: [AppView; N], pub vanguard: bool, /** Per process, where 100 means one full core. */ pub cpu: HashMap<u32, f32>, pub pc_cpu: Option<f32>, pub pc: Option<sys::Pc>, pub hung: HashSet<u32>, pub errors: HashMap<u32, sys::EndError>, /** Other open apps that use a lot, the heaviest first. */ pub others: Vec<others::Row> }
+pub struct View { pub loaded: bool, pub apps: [AppView; N], pub vanguard: bool, /** Per process, where 100 means one full core. */ pub cpu: HashMap<u32, f32>, pub pc_cpu: Option<f32>, pub pc: Option<sys::Pc>, pub hung: HashSet<u32>, pub errors: HashMap<u32, sys::EndError>, /** Other open apps that use a lot, the heaviest first. */ pub others: Vec<others::Row>, /** What League Closer itself uses: share of the whole PC, and memory. */ pub own: Option<(Option<f32>, u64)> }
 #[derive(Default)]
 pub struct Shared { view: Mutex<Arc<View>>, /** Something risky turned up after the click, so the window has to ask. */ ask: Mutex<Option<What>> }
 impl Shared {
@@ -37,6 +37,7 @@ pub fn run(rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, flags: Arc<Flags>, log:
     let mut errors: HashMap<u32, sys::EndError> = HashMap::new();
     let mut ended: HashSet<u32> = HashSet::new();
     let mut meter = usage::Meter::default();
+    let mut own = std::collections::VecDeque::new();
     let mut shown = None;
     let mut first = true;
     let mut held = None;
@@ -115,7 +116,7 @@ pub fn run(rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, flags: Arc<Flags>, log:
 
         let pc = sys::pc();
         let hung = if now.is_empty() { HashSet::new() } else { sys::hung(&now) };
-        meter.update(Instant::now(), &now, pc);
+        meter.update(Instant::now(), now.iter().chain(&scanner.own), pc);
         // Only the dashboard shows these, so nothing is done for them anywhere else.
         if !hidden && flags.page.load(Relaxed) == HOME { rows = others.update(Instant::now(), &scanner.loose, &sys::with_window(&scanner.loose), pc, sys::program); }
         for (i, r) in runs.iter_mut().enumerate() {
@@ -165,7 +166,7 @@ pub fn run(rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, flags: Arc<Flags>, log:
         for (pid, _, r) in results { match r { Ok(()) => { errors.remove(&pid); } Err(e) => { errors.insert(pid, e); } } }
         errors.retain(|pid, _| running.contains(pid));
 
-        let mut v = View { loaded: true, vanguard, cpu: meter.procs.clone(), pc_cpu: meter.pc, pc, hung, errors: errors.clone(), others: rows.clone(), ..Default::default() };
+        let mut v = View { loaded: true, vanguard, cpu: meter.procs.clone(), pc_cpu: meter.pc, pc, hung, errors: errors.clone(), others: rows.clone(), own: scanner.own.as_ref().map(|p| (usage::calm(&mut own, meter.share(std::slice::from_ref(p))), p.mem.unwrap_or(0))), ..Default::default() };
         for (a, r) in v.apps.iter_mut().zip(&runs) { (a.installed, a.restarting, a.closing, a.note) = (r.installed, r.restart.is_some(), r.sweep.is_some(), r.note.clone()); }
         for p in now { let a = &mut v.apps[p.app]; a.mem += p.mem.unwrap_or(0); a.hung |= v.hung.contains(&p.pid); a.procs.push(p); }
         for a in &mut v.apps { a.cpu = meter.share(&a.procs); }
@@ -174,7 +175,7 @@ pub fn run(rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, flags: Arc<Flags>, log:
         let home = page == HOME;
         let look = (page, vanguard, v.pc_cpu.filter(|_| home).map(|c| c.round() as i32), pc.filter(|_| home).map(|p| p.mem_free / 107_374_182),
             v.apps.iter().enumerate().filter(|(i, _)| home || *i == page).map(|(_, a)| (a.procs.len(), a.cpu.map(|c| (c * 10.0).round() as i32), a.mem >> 20, a.installed, a.closing, a.hung)).collect::<Vec<_>>(),
-            v.apps.get(page).map(|a| a.procs.iter().map(|p| (p.pid, p.mem.map(|m| m >> 20), v.cpu.get(&p.pid).map(|c| c.round() as i32), v.hung.contains(&p.pid), v.errors.contains_key(&p.pid))).collect::<Vec<_>>()), if home { rows.clone() } else { vec![] });
+            v.apps.get(page).map(|a| a.procs.iter().map(|p| (p.pid, p.mem.map(|m| m >> 20), v.cpu.get(&p.pid).map(|c| c.round() as i32), v.hung.contains(&p.pid), v.errors.contains_key(&p.pid))).collect::<Vec<_>>()), if home { rows.clone() } else { vec![] }, v.own.filter(|_| home).map(|(c, m)| (c.map(|c| (c * 10.0).round() as i32), m >> 20)));
         *shared.view.lock().unwrap() = Arc::new(v);
         if let Some((what, Source::Window)) = ask { *shared.ask.lock().unwrap() = Some(what); }
         // While minimized nobody sees it either. Coming back redraws, and wakes this thread.

@@ -105,21 +105,23 @@ mod imp {
     /// is opened for that. Only a process that was not there before is opened, once, to ask where its file is.
     /// Only programs of the user who sees this window count: someone else signed in on this PC keeps theirs, and
     /// cannot lend a file a name that this app would then start.
-    pub struct Scanner { buf: Vec<u64>, known: HashMap<u32, Seen>, round: u32, session: Option<u32>, /** Processes of other apps, from the last scan. */ pub loose: Vec<Loose> }
+    pub struct Scanner { buf: Vec<u64>, known: HashMap<u32, Seen>, round: u32, session: Option<u32>, /** Processes of other apps, from the last scan. */ pub loose: Vec<Loose>, /** This program itself, only to show what it uses. It is never in a list with buttons. */ pub own: Option<Raw> }
     /// Remembered with the start time, because Windows uses process IDs again.
     struct Seen { start: i64, round: u32, tries: u8, kind: Kind, raw: Option<Raw>, /** The file, when `rules::other` allows it. */ other: Option<Arc<str>> }
     impl Scanner {
         pub fn new() -> Self {
             let (mut buf, mut session, me) = (vec![0; 1 << 16], None, std::process::id());
             unsafe { snapshot(&mut buf, |p, _| if p.pid as u32 == me { session = Some(p.session) }); }
-            Scanner { buf, known: HashMap::new(), round: 0, session, loose: vec![] }
+            Scanner { buf, known: HashMap::new(), round: 0, session, loose: vec![], own: None }
         }
         /// (processes of the apps, Vanguard is running), or None when Windows gives no answer.
         pub fn scan(&mut self) -> Option<(Vec<Raw>, bool)> {
             self.round = self.round.wrapping_add(1);
-            let (mut out, mut loose, mut vanguard, round, known, me, session) = (vec![], Vec::with_capacity(self.loose.len() + 8), false, self.round, &mut self.known, std::process::id(), self.session);
+            let (mut out, mut loose, mut vanguard, round, known, me, session, own) = (vec![], Vec::with_capacity(self.loose.len() + 8), false, self.round, &mut self.known, std::process::id(), self.session, &mut self.own);
             let ok = unsafe { snapshot(&mut self.buf, |p, _| {
                 let (pid, p_session) = (p.pid as u32, p.session);
+                let numbers = |r: Raw| Raw { mem: Some(p.ws_private.max(0) as u64), times: Some((p.create as u64, (p.kernel + p.user) as u64)), ..r };
+                if pid == me { *own = Some(numbers(own.take().unwrap_or_else(|| Raw::new(pid, 0, "", None)))); }
                 if pid == me || pid == 0 { return; }
                 let new = || Seen { start: p.create, round, tries: 0, kind: Kind::Other, raw: None, other: None };
                 let s = known.entry(pid).or_insert_with(new);
@@ -136,7 +138,7 @@ mod imp {
                 }
                 vanguard |= s.kind == Kind::Vanguard;
                 if let Some(f) = &s.other { loose.push(Loose { pid, start: p.create as u64, used: (p.kernel + p.user) as u64, mem: p.ws_private.max(0) as u64, file: f.clone() }); }
-                if let Some(r) = &s.raw { out.push(Raw { mem: Some(p.ws_private.max(0) as u64), times: Some((p.create as u64, (p.kernel + p.user) as u64)), ..r.clone() }); }
+                if let Some(r) = &s.raw { out.push(numbers(r.clone())); }
             }) };
             if !ok { return None; }
             self.loose = loose;
@@ -693,7 +695,9 @@ mod imp {
             let path = path_of(me).unwrap();
             assert!(path.ends_with(&name), "{path} {name}");
             let mut s = Scanner::new();
-            for _ in 0..3 { s.scan().unwrap(); }
+            for _ in 0..3 { assert!(s.scan().unwrap().0.iter().all(|r| r.pid != me)); }
+            let own = s.own.as_ref().unwrap();
+            assert!(own.pid == me && own.mem.unwrap() > 0 && own.times.unwrap().0 == p.create as u64 && s.loose.iter().all(|l| l.pid != me));
             assert!(s.known.len() > 20 && s.known.values().all(|k| k.round == 3));
         }
         #[test]
@@ -766,8 +770,8 @@ mod imp {
         let gone = CLOSED.lock().unwrap();
         l.iter().enumerate().filter(|(_, a)| crate::rules::other(a.0) && !gone.iter().any(|g| &**g == a.0)).flat_map(|(i, a)| (0..a.1).map(move |n| Loose { pid: 90_000 + i as u32 * 100 + n, start: 1, used: (now() as f64 * a.3 / a.1 as f64) as u64, mem: a.2 << 20, file: a.0.into() })).collect()
     }
-    pub struct Scanner { pub loose: Vec<Loose> }
-    impl Scanner { pub fn new() -> Self { Scanner { loose: vec![] } } pub fn scan(&mut self) -> Option<(Vec<Raw>, bool)> { self.loose = others(); Some((list(), true)) } }
+    pub struct Scanner { pub loose: Vec<Loose>, pub own: Option<Raw> }
+    impl Scanner { pub fn new() -> Self { Scanner { loose: vec![], own: Some(Raw { mem: Some(61 << 20), times: Some((1, 0)), ..Raw::new(1, 0, "", None) }) } } pub fn scan(&mut self) -> Option<(Vec<Raw>, bool)> { self.loose = others(); Some((list(), true)) } }
     pub fn end_other(p: &Loose) -> Result<(), EndError> { CLOSED.lock().unwrap().push(p.file.clone()); Ok(()) }
     pub fn ask_to_close(l: &[Loose]) -> Result<(), EndError> { l.first().filter(|p| !p.file.ends_with("chrome.exe")).map_or(Ok(()), end_other) }
     pub fn with_window(l: &[Loose]) -> HashSet<u32> { l.iter().map(|p| p.pid).collect() }
