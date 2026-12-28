@@ -1,1 +1,1 @@
-{ "version": "1.8.2", "sha256": "641252e140382e6b8db62d5008b2c8afb038b197d2dcf822940cd3de4b681d7b", "date": "28 December 2026", "scanners": 69, "alarms": ["Microsoft", "SecureAge"], "reported": "Microsoft on 29 December 2026" }
+{"version":"1.8.3","sha256":"d20aaaae77555c3fa17956a913f0534a4ae4cf5a066ac7d5e9a4f49406ae367a","date":"29 December 2026","scanners":70,"alarms":["Microsoft","SecureAge"],"reported":"version 1.8.2 to Microsoft on 29 December 2026"}

@@ -4,7 +4,7 @@ A small Windows app that shows what League of Legends and Mobalytics use, closes
 
 **Download:** [leaguecloser.devx.ro](https://leaguecloser.devx.ro/), for Windows 10 and 11, 64-bit. One file, nothing to install. That website is the only place that offers it.
 
-[What is new](CHANGELOG.md) · [Report a problem](https://github.com/ionutanin/leaguecloser/issues) · [VirusTotal report](https://www.virustotal.com/gui/file/641252e140382e6b8db62d5008b2c8afb038b197d2dcf822940cd3de4b681d7b)
+[What is new](CHANGELOG.md) · [Report a problem](https://github.com/ionutanin/leaguecloser/issues) · [VirusTotal report](https://www.virustotal.com/gui/file/d20aaaae77555c3fa17956a913f0534a4ae4cf5a066ac7d5e9a4f49406ae367a)
 
 ![The League Closer window](web/src/assets/screenshot.png)
 
@@ -33,9 +33,13 @@ A small Windows app that shows what League of Legends and Mobalytics use, closes
 
 ### What virus scanners say
 
-[VirusTotal](https://www.virustotal.com/gui/file/641252e140382e6b8db62d5008b2c8afb038b197d2dcf822940cd3de4b681d7b) checks a file with many scanners at once. For version 1.8.2, on 28 December 2026, 67 of 69 found nothing. 2 raised an alarm: Microsoft and SecureAge.
+<!-- scan: written by tools/scan.ps1 -->
+[VirusTotal](https://www.virustotal.com/gui/file/d20aaaae77555c3fa17956a913f0534a4ae4cf5a066ac7d5e9a4f49406ae367a) checks a file with many scanners at once. For version 1.8.3, on 29 December 2026, 68 of 70 found nothing. 2 raised an alarm: Microsoft and SecureAge.
 
-We believe these alarms are wrong, and reported the file to Microsoft on 29 December 2026. The app is new, few people have it, and it does things that harmful programs do too. Here is where to read what each of them does:
+We believe these alarms are wrong. We reported version 1.8.2 to Microsoft on 29 December 2026.
+<!-- /scan -->
+
+The app is new, few people have it, and it does things that harmful programs do too. Here is where to read what each of them does:
 
 | What it does | Why | Where |
 |---|---|---|

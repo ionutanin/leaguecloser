@@ -59,3 +59,8 @@ try {
     Invoke-WebRequest "${at}latest.json" -OutFile $tmp -UseBasicParsing; if ((Get-FileHash $tmp).Hash -ne (Get-FileHash "$Dist\latest.json").Hash) { throw "${at}latest.json is not the file that was uploaded." }
 } finally { Remove-Item $tmp }
 "Version $version is online: $at"
+# The file is public now, so virus scanners may have it too. What they say never holds up a release.
+if (Test-Path "$PSScriptRoot\virustotal.key") {
+    "== VirusTotal"
+    try { & "$PSScriptRoot\scan.ps1" -Version $version } catch { "No scan result: $_" }
+}

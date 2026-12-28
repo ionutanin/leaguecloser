@@ -4,12 +4,13 @@ import { Image } from 'astro:assets';
 import icon from '../assets/icon.png';
 import shot from '../assets/screenshot.png';
 import Logo from '../components/Logo.astro';
-// The last version somebody uploaded to VirusTotal, with what it really said. Update it with every upload.
+// What VirusTotal really said about the last version it scanned. tools/scan.ps1 writes it.
 import scan from '../scan.json';
 
 const code = 'https://github.com/ionutanin/leaguecloser';
 const report = `https://www.virustotal.com/gui/file/${scan.sha256}`;
 const found = scan.alarms.length;
+const who = new Intl.ListFormat('en-GB').format(scan.alarms);
 
 const about = 'A small Windows app that shows what League of Legends and Mobalytics use, closes everything they leave running, and warns when a full disk is what makes games stall.';
 const does = [
@@ -96,8 +97,8 @@ const news = [
 
       <section aria-labelledby="scan">
         <h2 id="scan">What virus scanners say</h2>
-        <p>VirusTotal checks a file with many scanners at once. For version {scan.version}, on {scan.date}, {scan.scanners - found} of {scan.scanners} found nothing.{found > 0 && ` ${found} raised an alarm: ${scan.alarms.join(' and ')}.`}</p>
-        {found > 0 && <p>We believe {found > 1 ? 'these alarms are' : 'this alarm is'} wrong{scan.reported && `, and reported the file to ${scan.reported}`}. The app is new, few people have it, and it does things that harmful programs do too: it closes other programs, can start with Windows, and updates itself. You do not have to take our word for it: the code shows what each of these does.</p>}
+        <p>VirusTotal checks a file with many scanners at once. For version {scan.version}, on {scan.date}, {scan.scanners - found} of {scan.scanners} found nothing.{found > 0 && ` ${found} raised an alarm: ${who}.`}</p>
+        {found > 0 && <p>We believe {found > 1 ? 'these alarms are' : 'this alarm is'} wrong.{scan.reported && ` We reported ${scan.reported}.`} The app is new, few people have it, and it does things that harmful programs do too: it closes other programs, can start with Windows, and updates itself. You do not have to take our word for it: the code shows what each of these does.</p>}
         <p class="links"><a class="link" href={report}><Logo name="virustotal" />Open the full report</a></p>
       </section>
 
