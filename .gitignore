@@ -9,3 +9,8 @@
 *.key
 *.pfx
 *.pem
+
+# The download page: built again from web/ at any time
+/web/node_modules/
+/web/dist/
+/web/.astro/
