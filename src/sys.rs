@@ -23,6 +23,7 @@ pub struct Program { /** Such as "Google Chrome", as Task Manager shows it. */ p
 pub enum EndError { Denied, Failed(u32) }
 
 use crate::detail::{Chain, Chains, Probe, RawThread};
+use crate::disks::Disk;
 use crate::others::Loose;
 
 #[cfg(windows)]
@@ -45,6 +46,47 @@ mod imp {
             if GetSystemTimes(&mut i, &mut k, &mut u) == 0 || GlobalMemoryStatusEx(&mut m) == 0 { return None; }
             // Kernel time already includes idle time.
             Some(Pc { idle: ft(i), total: ft(k) + ft(u), mem_free: m.ullAvailPhys, mem_total: m.ullTotalPhys })
+        }
+    }
+
+    /// The drives built into the PC, with the space this user can still fill. A sleeping drive can take seconds to answer.
+    pub fn disks() -> Vec<Disk> {
+        // Test copy: a file with a drive per line, as letter, free GB and total GB, and the page file as the letter "page".
+        #[cfg(feature = "side-by-side")]
+        if let Some(t) = std::env::var_os("LC_DISKS").and_then(|f| std::fs::read_to_string(f).ok()) {
+            return t.lines().filter(|l| !l.starts_with("page")).filter_map(|l| { let mut p = l.split_whitespace(); let gb = |p: Option<&str>| Some((p?.parse::<f64>().ok()? * 1073741824.0) as u64); let c = p.next()?.chars().next()?; Some(Disk { letter: c, free: gb(p.next())?, total: gb(p.next())? }) }).collect();
+        }
+        use windows_sys::Win32::Storage::FileSystem::*;
+        const FIXED: u32 = 3;
+        let all = unsafe { GetLogicalDrives() };
+        (0..26u8).filter(|i| all >> i & 1 == 1).filter_map(|i| {
+            let root = [(b'A' + i) as u16, b':' as u16, b'\\' as u16, 0];
+            let (mut free, mut total) = (0, 0);
+            (unsafe { GetDriveTypeW(root.as_ptr()) == FIXED && GetDiskFreeSpaceExW(root.as_ptr(), &mut free, &mut total, std::ptr::null_mut()) != 0 }).then_some(Disk { letter: (b'A' + i) as char, free, total })
+        }).collect()
+    }
+    /// How much disk space Windows has set aside to use as extra memory.
+    pub fn page_file() -> u64 {
+        #[cfg(feature = "side-by-side")]
+        if let Some(t) = std::env::var_os("LC_DISKS").and_then(|f| std::fs::read_to_string(f).ok()) {
+            return t.lines().find_map(|l| l.strip_prefix("page ")?.trim().parse::<u64>().ok()).unwrap_or(0) << 30;
+        }
+        unsafe {
+            let mut m: MEMORYSTATUSEX = zeroed();
+            m.dwLength = size_of::<MEMORYSTATUSEX>() as u32;
+            if GlobalMemoryStatusEx(&mut m) == 0 { 0 } else { m.ullTotalPageFile.saturating_sub(m.ullTotalPhys) }
+        }
+    }
+    /// The page of Windows' own settings that shows what takes up the space. Not on the UI thread.
+    /// Never as administrator: any program can change what `ms-settings` opens for this user, and would get those rights.
+    pub fn open_storage() -> bool {
+        use windows_sys::Win32::System::Com::*;
+        if cfg!(feature = "side-by-side") || unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() } != 0 { return true; }
+        unsafe {
+            let com = CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32) >= 0;
+            let ok = windows_sys::Win32::UI::Shell::ShellExecuteW(std::ptr::null_mut(), windows_sys::w!("open"), windows_sys::w!("ms-settings:storagesense"), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) as isize > 32;
+            if com { CoUninitialize(); }
+            ok
         }
     }
 
@@ -590,6 +632,19 @@ mod imp {
             ok
         }
     }
+    /// Test copy: takes the graphics connection away as soon as the file named by LC_LOSE_GPU exists, and deletes that file
+    /// unless it says "keep". From a timer, so on the UI thread and between two frames, like a real loss.
+    #[cfg(feature = "side-by-side")]
+    pub fn break_graphics() {
+        unsafe extern "system" fn tick(_: HWND, _: u32, _: usize, _: u32) {
+            use windows_sys::Win32::Graphics::OpenGL::*;
+            let Some(f) = std::env::var_os("LC_LOSE_GPU") else { return };
+            let Ok(t) = std::fs::read_to_string(&f) else { return };
+            if !t.starts_with("keep") { let _ = std::fs::remove_file(&f); }
+            wglDeleteContext(wglGetCurrentContext());
+        }
+        unsafe { SetTimer(std::ptr::null_mut(), 0, 300, Some(tick)); }
+    }
     pub fn relaunch_as_admin() -> bool {
         use std::os::windows::ffi::OsStrExt;
         let Ok(exe) = std::env::current_exe() else { return false };
@@ -648,6 +703,13 @@ mod imp {
             assert!(p.name.is_some_and(|n| n.len() > 2 && n.len() < 60) && p.maker.contains("Microsoft"));
             for f in [r"C:\does not exist.exe".into(), format!(r"{windows}\win.ini")] { let p = program(&f); assert!(p.name.is_none() && p.maker.is_empty()); }
         }
+        #[test]
+        fn drives() {
+            let l = disks();
+            let c = std::env::var("SystemDrive").unwrap();
+            let d = l.iter().find(|d| c.starts_with(d.letter)).unwrap();
+            assert!(d.total > d.free && l.iter().all(|d| d.letter.is_ascii_uppercase()));
+        }
         /// Only ever ends the process it starts itself.
         #[test]
         fn end_checks_identity() {
@@ -693,6 +755,10 @@ mod imp {
             p.times = Some((1, (now() as f64 * load) as u64)); p
         }).collect()
     }
+    pub fn disks() -> Vec<Disk> { vec![Disk { letter: 'C', free: 70 << 30, total: 953 << 30 }, Disk { letter: 'D', free: 900 << 30, total: 1863 << 30 }] }
+    pub fn page_file() -> u64 { 12 << 30 }
+    #[allow(dead_code)]
+    pub fn open_storage() -> bool { true }
     static CLOSED: Mutex<Vec<Arc<str>>> = Mutex::new(vec![]);
     /// The first one stays open when asked. Only what `rules::other` allows, as on Windows.
     fn others() -> Vec<Loose> {

@@ -5,6 +5,7 @@ use crate::guard::{Confirm, Source, What};
 use crate::others::{Row, State as Shut};
 use crate::widgets::*;
 use crate::worker::{AppView, Cmd, Flags, GpuTemp, Pick, Shared, View, HOME};
+use crate::disks;
 use crate::{detail, history, settings, sys, tray, update, usage};
 use eframe::egui::*;
 use std::collections::HashMap;
@@ -27,7 +28,7 @@ fn columns(width: f32, apps: usize) -> usize { (((width + GAP) / (CARD.x + GAP))
 
 pub struct App {
     pub shared: Arc<Shared>, pub flags: Arc<Flags>, pub tx: mpsc::Sender<Cmd>, pub look: mpsc::Sender<Pick>,
-    pub detail: Arc<Mutex<Option<detail::Detail>>>, pub gone: Arc<AtomicU32>, pub temps: Arc<Mutex<GpuTemp>>, pub log: Arc<Mutex<history::History>>,
+    pub detail: Arc<Mutex<Option<detail::Detail>>>, pub gone: Arc<AtomicU32>, pub temps: Arc<Mutex<GpuTemp>>, pub disks: Arc<Mutex<disks::View>>, /** Reads the free space on the drives. */ pub drives: std::thread::Thread, pub log: Arc<Mutex<history::History>>,
     pub update: update::Shared, pub ask: mpsc::Sender<update::Ask>,
     pub set: settings::Settings,
     /// Starting with Windows was switched off in Windows itself.
@@ -183,6 +184,31 @@ impl App {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::hover());
             temp_card(ui, r, &g.filter(|g| !g.1.is_empty()).map_or("GPU temperature".into(), |g| format!("GPU temperature  ·  {}", g.1)), g.map(|g| g.0));
         }
+    }
+
+    /// The drives, up to three next to each other, and a word when one is nearly full. The fullest ones when not all fit in `rows`.
+    fn drives(&mut self, ui: &mut Ui, rows: usize) {
+        let v = self.disks.lock().unwrap().clone();
+        // Not as administrator, see `sys::open_storage`.
+        let can_open = self.may_save;
+        let w = ui.available_width();
+        let n = (((w + GAP) / (200.0 + GAP)) as usize).clamp(1, 3).min(v.list.len().max(1));
+        for (line, some) in disks::pick(&v.list, n * rows).chunks(n).enumerate() {
+            ui.add_space(8.0);
+            let (r, _) = ui.allocate_exact_size(vec2(w, 54.0), Sense::hover());
+            let each = (w - GAP * (n - 1) as f32) / n as f32;
+            for (k, d) in some.iter().enumerate() {
+                let rect = Rect::from_min_size(pos2(r.left() + k as f32 * (each + GAP), r.top()), vec2(each, 54.0));
+                let resp = ui.interact(rect, Id::new(("disk", line, k)), if can_open { Sense::click() } else { Sense::hover() });
+                resp.widget_info(|| WidgetInfo::labeled(if can_open { WidgetType::Button } else { WidgetType::Label }, true, format!("Disk {}, {} free of {}.{}", d.letter, disks::size(d.free), disks::size(d.total), if can_open { " Show what takes up the space" } else { "" })));
+                let lift = ui.ctx().animate_bool_with_time(resp.id, can_open && resp.hovered(), 0.12);
+                disk_card(ui, rect, d, lift);
+                if resp.has_focus() { ui.painter().rect_stroke(rect, 18, Stroke::new(2.0_f32, GOLD), StrokeKind::Inside); }
+                if can_open && resp.on_hover_cursor(CursorIcon::PointingHand).on_hover_text("Shows in Windows what takes up the space").clicked() { tray::show_storage(); }
+            }
+        }
+        self.flags.seen.store(v.note.is_some() && !self.flags.hidden.load(Relaxed) && !self.flags.background.load(Relaxed), Relaxed);
+        if let Some(t) = &v.note { ui.add_space(6.0); ui.add(Label::new(RichText::new(t).font(reg(13.0)).color(low(v.level))).wrap()); }
     }
 
     fn card(&mut self, ui: &mut Ui, rect: Rect, i: usize, v: &View) {
@@ -468,6 +494,8 @@ impl eframe::App for App {
         let min = ctx.input(|i| i.viewport().minimized).unwrap_or(false) || tray::hidden();
         let back = !ctx.input(|i| i.focused);
         let (was_min, was_back) = (self.flags.hidden.swap(min, Relaxed), self.flags.background.swap(back, Relaxed));
+        self.flags.seen.store(false, Relaxed); // `drives` sets it
+        if was_min && !min { self.drives.unpark(); }
         if (was_min && !min) || (was_back && !back) {
             // It may have been switched in Windows meanwhile.
             self.blocked = sys::autostart_blocked();
@@ -501,7 +529,7 @@ impl eframe::App for App {
         }
         let page = self.s.page;
         TopBottomPanel::top("head").frame(bare().inner_margin(Margin { left: 20, right: 20, top: if low { 12 } else { 20 }, bottom: 6 })).show_separator_line(false).show(ctx, |ui| match page {
-            None => { self.home_head(ui, &v); if !tiny { ui.add_space(10.0); self.pc_cards(ui, &v, low); } }
+            None => { self.home_head(ui, &v); if !tiny { ui.add_space(10.0); self.pc_cards(ui, &v, low); self.drives(ui, match screen.height() { h if h < 500.0 => 0, h if h < 760.0 => 1, _ => 2 }); } }
             Some(i) => self.page_head(ui, &v, i, tiny),
         });
         TopBottomPanel::bottom("foot").frame(bare().inner_margin(Margin { left: 20, right: 20, top: if page.is_some() { 10 } else if tiny { 0 } else { 8 }, bottom: if low { 12 } else { 20 } })).show_separator_line(false).show(ctx, |ui| match page {

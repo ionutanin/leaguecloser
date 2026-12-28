@@ -93,9 +93,10 @@ mod imp {
         // A hidden window must not be left without an icon to bring it back. While Windows starts, Explorer gets more time.
         if n == if MAIN.load(SeqCst) == 0 { 30 } else { 5 } && hidden() { show(); }
     }
-    pub fn notify(text: &str) {
-        if !ICON.load(SeqCst) { return; }
-        unsafe { let mut d = data(); d.uFlags = NIF_INFO; put(&mut d.szInfoTitle, "League Closer"); put(&mut d.szInfo, text); d.dwInfoFlags = NIIF_USER; Shell_NotifyIconW(NIM_MODIFY, &d); }
+    /// False without a tray icon, such as in the first moments after signing in.
+    pub fn notify(text: &str) -> bool {
+        if !ICON.load(SeqCst) { return false; }
+        unsafe { let mut d = data(); d.uFlags = NIF_INFO; put(&mut d.szInfoTitle, "League Closer"); put(&mut d.szInfo, text); d.dwInfoFlags = NIIF_USER; Shell_NotifyIconW(NIM_MODIFY, &d) != 0 }
     }
     pub fn shortcut() -> Option<String> { match KEY.load(SeqCst) { 0 => None, k => Some(format!("Ctrl+Alt+F{k}")) } }
 
@@ -137,7 +138,9 @@ mod imp {
         after(Job::Fit);
     }
     /// What has to happen shortly after the window changed.
-    enum Job { Hidden, Fit }
+    enum Job { Hidden, Fit, Storage }
+    /// Opens Windows' storage page, which can take a while.
+    pub fn show_storage() { after(Job::Storage); }
     pub fn fit_soon() { after(Job::Fit); }
     /// One thread for all of it, started once: the graphics driver keeps about 70 KB for every thread that ever ran.
     fn after(job: Job) {
@@ -145,6 +148,7 @@ mod imp {
         let _ = JOBS.get_or_init(|| { let (tx, rx) = mpsc::channel(); std::thread::spawn(move || while let Ok(j) = rx.recv() { run(j); }); tx }).send(job);
     }
     fn run(job: Job) {
+        if matches!(job, Job::Storage) { if !crate::sys::open_storage() { notify("Windows did not open its storage page. You can find it in Settings, under System, Storage."); } return; }
         let hide = matches!(job, Job::Hidden);
         for n in 1..=if hide { 20 } else { 12 } {
             std::thread::sleep(Duration::from_millis(50));
@@ -246,11 +250,12 @@ mod imp {
     pub fn first_instance(_: bool, _: bool) -> bool { true }
     pub fn start_hidden() {}
     pub fn wait_for_open() {}
-    pub fn notify(_: &str) {}
+    pub fn notify(_: &str) -> bool { true }
     pub fn ask_again() {}
     pub fn settle(_: bool) {}
     pub fn hidden() -> bool { false }
     pub fn fit_soon() {}
+    pub fn show_storage() {}
     pub fn hide() -> bool { std::env::var_os("TRAY").is_some() }
     pub fn shortcut() -> Option<String> { Some("Ctrl+Alt+F10".into()) }
     pub fn quit() -> ! { std::process::exit(0) }

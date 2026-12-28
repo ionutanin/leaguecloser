@@ -1,5 +1,6 @@
 //! Colors, fonts and small parts that every page uses.
 use crate::apps::{APPS, N};
+use crate::disks::{self, Disk, Level};
 use crate::glass::{self, alpha, Glass};
 use crate::icons;
 use eframe::egui::*;
@@ -109,6 +110,19 @@ pub fn temp_card(ui: &Ui, rect: Rect, title: &str, t: Option<f32>) {
     let (l, r) = (pos2(rect.left() + 18.0, rect.center().y), pos2(rect.right() - 18.0, rect.center().y));
     ui.painter().text(l, Align2::LEFT_CENTER, title, reg(12.5), MUTED);
     match t { Some(t) => ui.painter().text(r, Align2::RIGHT_CENTER, format!("{t:.0} °C"), semi(18.0), heat(Some(t))), None => ui.painter().text(r, Align2::RIGHT_CENTER, "–", reg(12.5), MUTED) };
+}
+pub fn low(l: Level) -> Color32 { match l { Level::Fine => TEXT, Level::Low => GOLD, Level::Full => RED } }
+/// One drive, 54 points high.
+pub fn disk_card(ui: &Ui, rect: Rect, d: &Disk, lift: f32) {
+    let p = ui.painter();
+    glass::panel(p, rect, 18.0, clear(0.3 + lift * 0.7));
+    let r = rect.shrink2(vec2(18.0, 11.0));
+    p.text(r.left_top() + vec2(0.0, 2.0), Align2::LEFT_TOP, format!("Disk {}:", d.letter), reg(12.5), MUTED);
+    let of = format!("of {}", disks::size(d.total));
+    let right = if rect.width() < 230.0 { r.right() } else { p.text(r.right_top() + vec2(0.0, 2.0), Align2::RIGHT_TOP, of, reg(12.5), MUTED).left() - 6.0 };
+    p.text(pos2(right, r.top()), Align2::RIGHT_TOP, format!("{} free", disks::size(d.free)), semi(14.0), low(d.level()));
+    let (a, b) = match d.level() { Level::Fine => (Color32::from_rgb(60, 200, 150), CYAN), Level::Low => (Color32::from_rgb(255, 160, 70), GOLD), Level::Full => (Color32::from_rgb(255, 120, 90), HOT) };
+    glass::bar(p, Rect::from_min_max(pos2(r.left(), r.bottom() - 6.0), r.right_bottom()), d.used(), a, b);
 }
 pub fn gauge(ui: &Ui, rect: Rect, title: &str, value: &str, note: &str, used: f32, colors: (Color32, Color32)) {
     let p = ui.painter();

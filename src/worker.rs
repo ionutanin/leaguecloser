@@ -1,7 +1,7 @@
 //! The background threads: one scans, measures, ends and starts; one watches a selected process; one reads the GPU temperature.
 use crate::apps::{APPS, N, SHORTCUT};
 use crate::guard::{self, Source, Step, What};
-use crate::{detail, history, others, rules, sys, tray, usage};
+use crate::{detail, disks, history, others, rules, sys, tray, usage};
 use std::collections::{HashMap, HashSet};
 use std::sync::{atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed}, mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -25,7 +25,7 @@ impl Shared {
 
 pub const HOME: usize = usize::MAX;
 /// What the window is doing, so the threads can do less while nobody is looking.
-pub struct Flags { /** Minimized or in the tray. */ pub hidden: AtomicBool, pub background: AtomicBool, /** Number of the app that is open, or `HOME`. */ pub page: AtomicUsize }
+pub struct Flags { /** Minimized or in the tray. */ pub hidden: AtomicBool, pub background: AtomicBool, /** The warning about a full drive is on the screen, in a window that is in front. */ pub seen: AtomicBool, /** Number of the app that is open, or `HOME`. */ pub page: AtomicUsize }
 
 /// What is going on with one app.
 #[derive(Default)]
@@ -73,7 +73,7 @@ pub fn run(rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, flags: Arc<Flags>, log:
         };
         match ask {
             Some((_, Source::Shortcut)) => tray::ask_again(),
-            Some((_, Source::Menu)) => tray::notify("A match has just started, so nothing was closed. Choose it again to confirm."),
+            Some((_, Source::Menu)) => { tray::notify("A match has just started, so nothing was closed. Choose it again to confirm."); }
             _ => {}
         }
         let cmd = if ask.is_some() { Some(Cmd::Wake) } else { cmd };
@@ -262,6 +262,31 @@ pub fn inspector(rx: mpsc::Receiver<Pick>, out: Arc<Mutex<Option<detail::Detail>
             if rounds > 0 { std::thread::sleep(Duration::from_millis(600)); }
         }
         tray::redraw();
+    }
+}
+
+/// Watches the free space on the drives, also from the tray, because a game fills them while nobody looks at this window.
+/// On its own thread, so a drive that has to wake up never delays anything else.
+pub fn drives(out: Arc<Mutex<disks::View>>, flags: Arc<Flags>) {
+    let (mut d, mut n) = (disks::Disks::default(), 0u32);
+    // The page file is nearly always there. If it was moved, that reason is just not given.
+    d.system = std::env::var("SystemDrive").ok().and_then(|s| s.chars().next()).unwrap_or('C').to_ascii_uppercase();
+    // Only what the window shows, so it is not drawn again for less.
+    let numbers = |v: &disks::View| v.list.iter().map(|d| disks::size(d.free)).collect::<Vec<_>>();
+    loop {
+        // About the previous measurement, so the window has had the time to show it.
+        d.warn(flags.seen.load(Relaxed), tray::notify);
+        // Hidden, every 30 seconds is enough. Opening the window wakes this thread.
+        if !flags.hidden.load(Relaxed) || n % 3 == 0 {
+            let v = d.update(Instant::now(), sys::disks(), sys::page_file());
+            let mut o = out.lock().unwrap();
+            let (new, rows) = (numbers(&v) != numbers(&o) || v.note != o.note, v.list.len() != o.list.len() || v.note.is_some() != o.note.is_some());
+            *o = v;
+            drop(o);
+            if new && flags.page.load(Relaxed) == HOME && !flags.hidden.load(Relaxed) { if rows { tray::redraw(); } else { tray::redraw_once(); } }
+        }
+        n = n.wrapping_add(1);
+        std::thread::park_timeout(Duration::from_secs(10));
     }
 }
 
