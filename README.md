@@ -36,7 +36,7 @@ A small Windows app that shows what League of Legends and Mobalytics use, closes
 <!-- scan: written by tools/scan.ps1 -->
 [VirusTotal](https://www.virustotal.com/gui/file/d20aaaae77555c3fa17956a913f0534a4ae4cf5a066ac7d5e9a4f49406ae367a) checks a file with many scanners at once. For version 1.8.3, on 29 December 2026, 68 of 70 found nothing. 2 raised an alarm: Microsoft and SecureAge.
 
-We believe these alarms are wrong. We reported version 1.8.2 to Microsoft on 29 December 2026.
+We believe these alarms are wrong. We reported versions 1.8.2 and 1.8.3 to Microsoft on 29 December 2026.
 <!-- /scan -->
 
 The app is new, few people have it, and it does things that harmful programs do too. Here is where to read what each of them does:
