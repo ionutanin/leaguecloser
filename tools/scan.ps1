@@ -78,8 +78,11 @@ if ($all -lt 30) { throw "Only $all scanners answered so far. Run this again lat
 $bad = @($a.last_analysis_results.PSObject.Properties | ForEach-Object { $_.Value } | Where-Object { $_.category -in 'malicious', 'suspicious' } | Sort-Object engine_name)
 if ($bad.Count -ne $s.malicious + $s.suspicious) { throw 'The numbers of VirusTotal do not fit together. Nothing was changed.' }
 $en = [Globalization.CultureInfo]::InvariantCulture
-$date = [DateTimeOffset]::FromUnixTimeSeconds($a.last_analysis_date).UtcDateTime.ToString('d MMMM yyyy', $en)
-$names = @($bad | ForEach-Object { [string]$_.engine_name })
+# The day here, like the dates in CHANGELOG.md.
+$date = [DateTimeOffset]::FromUnixTimeSeconds($a.last_analysis_date).LocalDateTime.ToString('d MMMM yyyy', $en)
+# The API calls this one by its engine, the report people open by its maker.
+$shown = @{ APEX = 'SecureAge' }
+$names = @($bad | ForEach-Object { $e = [string]$_.engine_name; if ($shown[$e]) { $shown[$e] } else { $e } } | Sort-Object)
 "$($bad.Count) of $all raise an alarm, on $date"
 $bad | ForEach-Object { "  $($_.engine_name): $($_.result)" }
 
