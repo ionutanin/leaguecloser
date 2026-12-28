@@ -31,7 +31,7 @@ const does = [
           <Image class="icon" src={icon} alt="" width={72} height={72} loading="eager" />
           <h1>League Closer</h1>
           <p class="lead">{about}</p>
-          <a class="get" href="/LeagueCloser.exe" download>Download for Windows</a>
+          <a class="get" id="get" href="/LeagueCloser.exe" download>Download for Windows</a>
           <p class="facts" id="facts">Windows 10 and 11, 64&#8209;bit. One file, nothing to install.</p>
         </div>
         <Image class="shot" src={shot} alt="The League Closer window: free CPU and RAM, GPU temperature, free disk space, and a card each for League of Legends and Mobalytics with Start and Close buttons" widths={[460, 920]} sizes="(max-width: 520px) 88vw, 440px" loading="eager" />
@@ -62,14 +62,26 @@ const does = [
     <footer>League Closer is not made or endorsed by Riot Games, Mobalytics or Overwolf. Their names belong to them.</footer>
 
     <script>
-      // The same file the app reads, so this is always the version behind the button.
-      const facts = document.getElementById('facts');
-      const sum = document.getElementById('sum');
-      try {
-        const { version, size, sha256 } = await (await fetch('/latest.json', { cache: 'no-cache' })).json();
-        if (/^\d+(\.\d+){2}$/.test(version) && size > 0 && facts) facts.textContent = `Version ${version}, ${(size / 1048576).toFixed(1)} MB. ${facts.textContent}`;
-        if (/^[0-9a-f]{64}$/.test(sha256) && sum) { sum.querySelector('code')!.textContent = sha256; sum.hidden = false; }
-      } catch { /* The button works without it. */ }
+      const facts = document.getElementById('facts')!;
+      const sum = document.getElementById('sum')!;
+      const get = document.getElementById('get') as HTMLAnchorElement;
+      const always = facts.textContent;
+      // The same file the app reads. The address behind the button always gives the newest version, also without this.
+      async function newest() {
+        try {
+          const { version, size, sha256 } = await (await fetch('/latest.json', { cache: 'no-cache' })).json();
+          if (!/^\d+(\.\d+){2}$/.test(version) || !(size > 0) || !/^[0-9a-f]{64}$/.test(sha256)) return;
+          facts.textContent = `Version ${version}, ${(size / 1048576).toFixed(1)} MB. ${always}`;
+          // So an older download in the same folder is not opened by mistake.
+          get.download = `LeagueCloser-${version}.exe`;
+          sum.querySelector('code')!.textContent = sha256;
+          sum.hidden = false;
+        } catch { /* The button works without it. */ }
+      }
+      newest();
+      // A page that was left open, or came back with the Back button, may be older than the newest version.
+      document.addEventListener('visibilitychange', () => { if (!document.hidden) newest(); });
+      addEventListener('pageshow', (e) => { if (e.persisted) newest(); });
     </script>
   </body>
 </html>
