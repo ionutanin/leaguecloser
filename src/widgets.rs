@@ -152,6 +152,8 @@ pub struct Icons { scale: f32, tex: Vec<TextureHandle> }
 impl Icons {
     pub const SIZE: f32 = 34.0;
     pub fn paint(&mut self, ui: &Ui, app: usize, center: Pos2) {
+        // The Store only takes pictures we made or may use, and logos belong to their owners.
+        if crate::STORE { ui.painter().text(center, Align2::CENTER_CENTER, &APPS[app].name[..1], semi(24.0), accent(app)); return; }
         let scale = ui.ctx().pixels_per_point();
         if self.scale != scale || self.tex.len() != N {
             self.scale = scale;

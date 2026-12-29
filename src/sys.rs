@@ -79,12 +79,16 @@ mod imp {
     }
     /// The page of Windows' own settings that shows what takes up the space. Not on the UI thread.
     /// Never as administrator: any program can change what `ms-settings` opens for this user, and would get those rights.
-    pub fn open_storage() -> bool {
+    pub fn open_storage() -> bool { open_settings(windows_sys::w!("ms-settings:storagesense")) }
+    /// Where Windows keeps what starts with it.
+    #[cfg(feature = "store")]
+    pub fn open_startup() -> bool { open_settings(windows_sys::w!("ms-settings:startupapps")) }
+    fn open_settings(page: *const u16) -> bool {
         use windows_sys::Win32::System::Com::*;
         if cfg!(feature = "side-by-side") || unsafe { windows_sys::Win32::UI::Shell::IsUserAnAdmin() } != 0 { return true; }
         unsafe {
             let com = CoInitializeEx(std::ptr::null(), (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32) >= 0;
-            let ok = windows_sys::Win32::UI::Shell::ShellExecuteW(std::ptr::null_mut(), windows_sys::w!("open"), windows_sys::w!("ms-settings:storagesense"), std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) as isize > 32;
+            let ok = windows_sys::Win32::UI::Shell::ShellExecuteW(std::ptr::null_mut(), windows_sys::w!("open"), page, std::ptr::null(), std::ptr::null(), SW_SHOWNORMAL) as isize > 32;
             if com { CoUninitialize(); }
             ok
         }
@@ -298,7 +302,7 @@ mod imp {
     pub fn clock() -> String {
         unsafe { let mut t: SYSTEMTIME = zeroed(); GetLocalTime(&mut t); format!("{:04}-{:02}-{:02} {:02}:{:02}:{:02}", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond) }
     }
-    pub fn data_file() -> Option<std::path::PathBuf> { Some(std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(if cfg!(feature = "side-by-side") { "LeagueCloser-test" } else { "LeagueCloser" }).join("history.json")) }
+    pub fn data_file() -> Option<std::path::PathBuf> { Some(std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(if cfg!(feature = "side-by-side") { "LeagueCloser-test" } else if crate::STORE { "LeagueCloser-Store" } else { "LeagueCloser" }).join("history.json")) }
 
     /// False after "Run as administrator" on a PC where that gives extra rights. Normal programs control this
     /// user's folders, so writing there with those rights could be redirected to a protected place.
@@ -397,6 +401,13 @@ mod imp {
         }
     }
 
+    #[cfg(feature = "store")]
+    pub use crate::store::{autostart, autostart_blocked, autostart_unblock};
+    #[cfg(not(feature = "store"))]
+    pub use run_key::*;
+    #[cfg(not(feature = "store"))]
+    mod run_key {
+    use super::*;
     #[cfg(not(feature = "side-by-side"))]
     const AUTOSTART: *const u16 = windows_sys::w!("LeagueCloser");
     #[cfg(feature = "side-by-side")]
@@ -431,6 +442,7 @@ mod imp {
     pub fn autostart_unblock() {
         use windows_sys::Win32::System::Registry::*;
         if may_save() { unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, APPROVED, AUTOSTART); } }
+    }
     }
 
     pub fn alert(text: &str) {

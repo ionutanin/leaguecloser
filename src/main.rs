@@ -11,6 +11,8 @@ mod panes;
 mod rules;
 mod settings;
 mod shortcut;
+#[cfg(all(windows, feature = "store"))]
+mod store;
 mod sys;
 mod tray;
 mod ui;
@@ -28,6 +30,8 @@ use std::time::{Duration, Instant};
 pub const WINDOW_CLASS: &str = "Window Class";
 /// Windows starts the app with this, so it goes straight to the tray.
 pub const STARTUP: &str = "--startup";
+/// The version for the Microsoft Store.
+pub const STORE: bool = cfg!(feature = "store");
 const ELEVATED: &str = "--after-restart";
 /// Given once for every restart in a row after the graphics connection was lost.
 const LOST: &str = "--graphics-lost";
@@ -59,6 +63,8 @@ fn main() {
     let _ = STARTED.set(Instant::now());
     let started_by = |what: &str| std::env::args().any(|a| a == what);
     let hidden = started_by(STARTUP);
+    #[cfg(all(windows, feature = "store"))]
+    let hidden = hidden || store::at_sign_in();
     if !tray::first_instance(started_by(ELEVATED) || started_by(LOST), hidden) { return; }
     // There is no console, so without this a crash or missing graphics driver would just look like nothing happened.
     std::panic::set_hook(Box::new(|e| {
@@ -76,8 +82,11 @@ fn main() {
 fn run(hidden: bool, elevated: bool) -> eframe::Result {
     let set = settings::load();
     // Restarted as administrator, this can be another account. That one did not ask for it.
-    let trouble = (set.asked && !elevated && !sys::autostart(set.autostart)).then_some(ui::NO_AUTOSTART);
-    if set.asked { shortcut::check(); }
+    #[cfg(all(windows, feature = "store"))]
+    store::look();
+    // In the Store version, Windows keeps the switch, and the Start menu has the app.
+    let trouble = (!STORE && set.asked && !elevated && !sys::autostart(set.autostart)).then_some(ui::NO_AUTOSTART);
+    if !STORE && set.asked { shortcut::check(); }
     let shared = Arc::new(worker::Shared::default());
     let (tx, rx) = mpsc::channel();
     let flags = Arc::new(worker::Flags { hidden: AtomicBool::new(hidden), background: AtomicBool::new(false), seen: AtomicBool::new(false), page: AtomicUsize::new(worker::HOME) });
@@ -131,7 +140,8 @@ fn run(hidden: bool, elevated: bool) -> eframe::Result {
         let (ask, asked) = mpsc::channel();
         let u = update.clone();
         let f = flags.clone();
-        std::thread::spawn(move || update::run(asked, u, move || f.hidden.load(Relaxed) || tray::hidden()));
+        // The Store does its own updates.
+        if !STORE { std::thread::spawn(move || update::run(asked, u, move || f.hidden.load(Relaxed) || tray::hidden())); }
         // The window appears with its first frame, which can take a while on a slow PC.
         std::thread::spawn(|| for _ in 0..150 { std::thread::sleep(Duration::from_millis(200)); if sys::fit_on_screen() { break; } });
         Ok(Box::new(ui::App { shared, flags, tx, look, detail, gone, temps, disks, drives, log, update, ask, set, blocked: sys::autostart_blocked(), may_save: sys::may_save(), s: ui::State::new(trouble, !set.asked && sys::may_save()) }))

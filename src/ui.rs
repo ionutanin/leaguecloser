@@ -13,7 +13,7 @@ use std::sync::{atomic::{AtomicU32, Ordering::Relaxed}, mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
-pub const NO_AUTOSTART: &str = "Windows did not allow changing what starts with it";
+pub const NO_AUTOSTART: &str = if crate::STORE { "Windows has this switched off. Switch it on in Settings, under Apps, Startup" } else { "Windows did not allow changing what starts with it" };
 const PANE: f32 = 420.0;
 /// The list needs this much. With less left next to the side panel, the panel takes the whole window.
 const LIST: f32 = 500.0;
@@ -153,7 +153,10 @@ impl App {
             let full = "Start with Windows";
             let w = check_width(ui, full);
             let (text, x) = if x >= taken && x + w <= right { (full, x) } else if right - w >= taken { (full, right - w) } else { ("Autostart", right - check_width(ui, "Autostart")) };
+            #[cfg(not(all(windows, feature = "store")))]
             let on = self.set.autostart && !self.blocked;
+            #[cfg(all(windows, feature = "store"))]
+            let on = crate::store::starts_with_windows();
             if check(ui, pos2(x, hb.center().y + 26.0), Id::new("autostart"), on, text, full) {
                 if !on { sys::autostart_unblock(); }
                 let done = sys::autostart(!on);
@@ -183,12 +186,12 @@ impl App {
         let (y, text) = (i.bottom() - 11.0, "Start with Windows");
         if check(ui, pos2(i.left(), y), Id::new("setup autostart"), self.set.autostart, text, text) { self.set.autostart = !self.set.autostart; }
         let (x, text) = (i.left() + check_width(ui, text) + 20.0, "Shortcut on the desktop");
-        if check(ui, pos2(x, y), Id::new("setup shortcut"), link, text, text) { self.s.setup = Some(!link); }
+        if !crate::STORE && check(ui, pos2(x, y), Id::new("setup shortcut"), link, text, text) { self.s.setup = Some(!link); }
         if Btn::new("setup done", "Done").say("Finish the setup").look(Look::Main).show(ui, b) {
             self.s.setup = None;
             self.set.asked = true;
             self.save();
-            if link { crate::shortcut::check(); } else { crate::shortcut::skip(); }
+            if crate::STORE {} else if link { crate::shortcut::check(); } else { crate::shortcut::skip(); }
             if !sys::autostart(self.set.autostart) { self.s.trouble = Some(NO_AUTOSTART); }
             ui.ctx().request_repaint();
         }
@@ -430,19 +433,25 @@ impl App {
         if tiny { return; }
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
         let btn = Rect::from_min_size(pos2(rect.right() - 160.0, rect.top()), vec2(160.0, 32.0));
-        let room = btn.left() - rect.left() - 14.0;
+        let room = if crate::STORE { rect.width() - 8.0 } else { btn.left() - rect.left() - 14.0 };
         if !text.is_empty() { clipped(ui, pos2(rect.left() + 4.0, rect.top()), text, reg(12.5), color, room); }
         uses(ui, pos2(rect.left() + 4.0, rect.top() + if text.is_empty() { 8.0 } else { 17.0 }), own, room);
-        if Btn::new("check updates", "Check for updates").size(13.0).enabled(!busy).show(ui, btn) { update::check_now(&self.update, &self.ask); }
+        if !crate::STORE && Btn::new("check updates", "Check for updates").size(13.0).enabled(!busy).show(ui, btn) { update::check_now(&self.update, &self.ask); }
     }
     /// Whatever went wrong, with a way out where there is one.
     fn problems(&mut self, ui: &mut Ui, v: &View, page: Option<usize>) {
         let mine = |i: usize| page.is_none_or(|p| p == i);
         if (page.is_none() && v.others.iter().any(|r| r.state == Shut::Refused(sys::EndError::Denied))) || v.apps.iter().enumerate().any(|(i, a)| mine(i) && a.procs.iter().any(|p| v.errors.get(&p.pid) == Some(&sys::EndError::Denied))) {
+            // The rules of the Store do not allow more rights.
+            if crate::STORE { ui.add(Label::new(RichText::new("Some run as administrator, so only you can close them, in their own window or in Task Manager").font(reg(13.0)).color(RED)).wrap()); ui.add_space(4.0); return self.more_problems(ui, v, page); }
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
             if Btn::new("admin", if page.is_none() { "Some need administrator. Restart as administrator" } else { "Restart as administrator" }).show(ui, r) && sys::relaunch_as_admin() { tray::quit(); }
             ui.add_space(4.0);
         }
+        self.more_problems(ui, v, page);
+    }
+    fn more_problems(&mut self, ui: &mut Ui, v: &View, page: Option<usize>) {
+        let mine = |i: usize| page.is_none_or(|p| p == i);
         // On the page of an app, the rows say it.
         for (i, a) in v.apps.iter().enumerate().filter(|_| page.is_none()) {
             if !a.closing && a.procs.iter().any(|p| matches!(v.errors.get(&p.pid), Some(sys::EndError::Failed(_)))) {
@@ -542,6 +551,8 @@ impl eframe::App for App {
         if was_min && !min { self.drives.unpark(); }
         if (was_min && !min) || (was_back && !back) {
             // It may have been switched in Windows meanwhile.
+            #[cfg(all(windows, feature = "store"))]
+            crate::store::look();
             self.blocked = sys::autostart_blocked();
             let _ = self.tx.send(Cmd::Wake);
             self.s.looked = false;

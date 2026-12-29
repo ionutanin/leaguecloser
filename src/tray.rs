@@ -138,7 +138,12 @@ mod imp {
         after(Job::Fit);
     }
     /// What has to happen shortly after the window changed.
-    enum Job { Hidden, Fit, Storage }
+    enum Job { Hidden, Fit, Storage, #[cfg(feature = "store")] Startup(Option<bool>), #[cfg(feature = "store")] ShowStartup }
+    /// Asks Windows whether the app starts with it, or switches that first.
+    #[cfg(feature = "store")]
+    pub fn startup(want: Option<bool>) { after(Job::Startup(want)); }
+    #[cfg(feature = "store")]
+    pub fn show_startup() { after(Job::ShowStartup); }
     /// Opens Windows' storage page, which can take a while.
     pub fn show_storage() { after(Job::Storage); }
     pub fn fit_soon() { after(Job::Fit); }
@@ -149,6 +154,8 @@ mod imp {
     }
     fn run(job: Job) {
         if matches!(job, Job::Storage) { if !crate::sys::open_storage() { notify("Windows did not open its storage page. You can find it in Settings, under System, Storage."); } return; }
+        #[cfg(feature = "store")]
+        match job { Job::Startup(want) => { crate::store::update(want); return redraw(); } Job::ShowStartup => { crate::sys::open_startup(); return; } _ => {} }
         let hide = matches!(job, Job::Hidden);
         for n in 1..=if hide { 20 } else { 12 } {
             std::thread::sleep(Duration::from_millis(50));

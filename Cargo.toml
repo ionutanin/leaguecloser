@@ -19,6 +19,8 @@ windows-sys = { version = "0.59", features = [
 [features]
 # Development only: lets a test copy run beside the installed one. Never release a build with this.
 side-by-side = []
+# The version for the Microsoft Store, see src/store.rs. Built by tools/store.ps1.
+store = []
 
 [build-dependencies]
 winresource = "0.1"
