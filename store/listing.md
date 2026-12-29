@@ -29,6 +29,6 @@ For the submission in Partner Center. Not part of the app.
 
 **Also needed**
 
-- Privacy policy, as a web address. Every desktop program needs one, even when it collects nothing.
-- At least one picture of the window, 1366 x 768 or larger. Without the logos of others, so from the Store version.
+- Privacy policy: https://leaguecloser.devx.ro/privacy
+- Pictures: `store/pictures/1.png` to `4.png`, in this order. They show the Store version, so without the logos of others, and with example apps.
 - The questions for the age rating.
