@@ -24,7 +24,7 @@ A small Windows app that shows what League of Legends and Mobalytics use, closes
 
 ## Is it safe?
 
-- **It collects no data.** No account, no ads, no tracking. It goes online only to ask `leaguecloser.devx.ro` for a newer version: see `src/update.rs` and `fetch` in `src/sys.rs`.
+- **It collects no data.** No account, no ads, no tracking. It goes online only to ask `leaguecloser.devx.ro` for a newer version: see `src/update.rs` and `fetch` in `src/sys.rs`. Details are in the [privacy policy](https://leaguecloser.devx.ro/privacy).
 - **Settings and history stay on your PC**, in `%LOCALAPPDATA%\LeagueCloser`.
 - **Updates are signed.** The app refuses one that does not match the key in `assets/update-key.txt`, and it only updates when you click.
 - **Nothing is set up without asking.** The first start asks before it makes a shortcut or starts with Windows.

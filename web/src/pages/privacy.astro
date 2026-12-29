@@ -1,0 +1,71 @@
+---
+import '@fontsource-variable/inter';
+import '../global.css';
+import { Image } from 'astro:assets';
+import icon from '../assets/icon.png';
+// Every line here must stay true for the app, for the Store version and for the server. Change the date with the text.
+const changed = '29 December 2026';
+const code = 'https://github.com/ionutanin/leaguecloser';
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Privacy policy - League Closer</title>
+    <meta name="description" content="League Closer collects no personal data. What the app reads and saves on your PC, and what this website logs." />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#090b18" />
+    <link rel="icon" href="/favicon.ico" />
+    <link rel="canonical" href={new URL('/privacy', Astro.site)} />
+  </head>
+  <body>
+    <main>
+      <a class="home" href="/"><Image src={icon} alt="" width={36} height={36} loading="eager" />League Closer</a>
+      <h1>Privacy policy</h1>
+      <p class="lead">The League Closer app collects no personal data. It has no account, no ads and no tracking, and we never see what is on your PC.</p>
+      <p>This covers the version from this website, the version in the Microsoft Store, and this website. Last changed on {changed}.</p>
+
+      <h2>What the app reads</h2>
+      <p>To show its numbers and close what you choose, the app reads which programs are running, where they are on the PC, the titles of their windows, and how much CPU and memory they use. It also reads the free space on your drives and the GPU temperature. All of this stays on your PC.</p>
+
+      <h2>What the app saves on your PC</h2>
+      <ul>
+        <li>Your settings, such as whether it stays on top.</li>
+        <li>A history of the last 100 times League of Legends stopped responding: when, which part of it, and a report about the cause. A report can contain file locations and window titles, and so also your Windows user name.</li>
+        <li>In the version from this website, where the app was when it made the desktop shortcut.</li>
+      </ul>
+      <p>None of this is ever uploaded. If you copy a report and send it to someone, that is your choice.</p>
+      <p>To delete it, uninstall the Store version, and Windows removes everything with it. For the version from this website, delete the folder <code>%LOCALAPPDATA%\LeagueCloser</code>.</p>
+
+      <h2>What goes over the internet</h2>
+      <p><strong>The version from this website</strong> asks <code>leaguecloser.devx.ro</code> for a newer version while its window is open, and downloads it when you click. It sends nothing about you or your PC. Like every website, the server sees the IP address the question comes from. We do not log these questions, only the downloads.</p>
+      <p><strong>The Microsoft Store version</strong> makes no connections. The Store updates it.</p>
+
+      <h2>This website</h2>
+      <p>It uses no cookies and loads nothing from other websites. The server keeps a log of visits and downloads: the IP address, the time, what was opened, and what the browser says about itself. We only use it to keep the server working and safe, and it is deleted after about two weeks.</p>
+
+      <h2>Microsoft and others</h2>
+      <p>Microsoft runs the Store under its own <a href="https://privacy.microsoft.com/privacystatement">privacy statement</a>. It can show us statistics, such as how often the app was installed or crashed, but not who you are. We sell or give no data to anyone. Pages we link to, such as GitHub and VirusTotal, have their own rules.</p>
+
+      <h2>Questions</h2>
+      <p>League Closer is made by <a href="https://github.com/ionutanin">ionutanin</a>. Ask on <a href={`${code}/issues`}>GitHub</a>. Everyone can read what is written there, so leave out anything private. The <a href={code}>source code</a> is public too, so you can check what this page says.</p>
+    </main>
+  </body>
+</html>
+
+<style>
+  main { width: min(44rem, 100% - 2.5rem); margin-inline: auto; padding-block: clamp(2rem, 5vw, 3.5rem) 4rem; }
+  .home { display: inline-flex; align-items: center; gap: 0.7rem; color: var(--text); font-weight: 600; text-decoration: none; }
+  .home:hover { color: var(--cyan); }
+  h1 { font-size: clamp(2.25rem, 5vw, 3rem); line-height: 1.1; letter-spacing: -0.03em; font-weight: 650; margin-top: 2.25rem; }
+  h2 { font-size: 1.3125rem; line-height: 1.3; letter-spacing: -0.015em; font-weight: 600; margin-top: 2.5rem; margin-bottom: 0.6rem; }
+  p, li { color: var(--muted); }
+  p + p, ul + p { margin-top: 0.75rem; }
+  .lead { font-size: 1.1875rem; color: var(--text); margin-top: 1rem; }
+  ul { padding-left: 1.25rem; display: grid; gap: 0.5rem; }
+  strong { color: var(--text); font-weight: 600; }
+  p a { color: var(--cyan); text-underline-offset: 0.2em; }
+  a:focus-visible { outline: 3px solid #ffcd6e; outline-offset: 3px; border-radius: 4px; }
+  code { font-family: Consolas, ui-monospace, monospace; overflow-wrap: anywhere; color: var(--text); }
+</style>

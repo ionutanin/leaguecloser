@@ -1,5 +1,6 @@
 ---
 import '@fontsource-variable/inter';
+import '../global.css';
 import { Image } from 'astro:assets';
 import icon from '../assets/icon.png';
 import shot from '../assets/screenshot.png';
@@ -130,7 +131,7 @@ const news = [
         <p class="links"><a class="link" href={`${code}/blob/main/CHANGELOG.md`}><Logo name="github" />All versions</a></p>
       </section>
     </main>
-    <footer>League Closer is not made or endorsed by Riot Games, Mobalytics or Overwolf. Their names belong to them, as do the names and logos of GitHub and VirusTotal.</footer>
+    <footer>League Closer is not made or endorsed by Riot Games, Mobalytics or Overwolf. Their names belong to them, as do the names and logos of GitHub and VirusTotal. <a href="/privacy">Privacy policy</a></footer>
 
     <script>
       const facts = document.getElementById('facts')!;
@@ -157,17 +158,6 @@ const news = [
   </body>
 </html>
 
-<style is:global>
-  :root { --bg: #090b18; --text: #f4f6ff; --muted: #cdd5ea; --cyan: #46d7ff; --line: rgb(255 255 255 / 0.16); }
-  * { box-sizing: border-box; margin: 0; }
-  body {
-    font: 400 1.0625rem/1.6 'Inter Variable', 'Segoe UI', sans-serif; color: var(--text); min-height: 100vh;
-    background:
-      radial-gradient(60rem 38rem at 8% 0, rgb(88 70 255 / 0.42), transparent 70%),
-      radial-gradient(50rem 34rem at 102% 16rem, rgb(0 176 220 / 0.2), transparent 70%),
-      radial-gradient(56rem 40rem at 95% 100%, rgb(190 50 170 / 0.24), transparent 70%), var(--bg);
-  }
-</style>
 <style>
   main, footer { width: min(66rem, 100% - 2.5rem); margin-inline: auto; }
   main { padding-block: clamp(2.5rem, 7vw, 5.5rem) 3rem; display: grid; gap: clamp(3rem, 7vw, 5rem); }
@@ -211,5 +201,7 @@ const news = [
   .note { margin-top: 1.75rem; font-size: 0.9375rem; }
   code { font-family: Consolas, ui-monospace, monospace; overflow-wrap: anywhere; color: var(--text); }
   footer { border-top: 1px solid var(--line); padding-block: 1.5rem 2.5rem; font-size: 0.875rem; color: var(--muted); }
+  footer a { color: var(--text); text-underline-offset: 0.2em; }
+  footer a:focus-visible { outline: 3px solid #ffcd6e; outline-offset: 3px; }
   @media (max-width: 52rem) { .top, dl { grid-template-columns: minmax(0, 1fr); } .shot { max-width: 27.5rem; } }
 </style>

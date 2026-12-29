@@ -1,0 +1,10 @@
+/* Shared by every page. */
+:root { --bg: #090b18; --text: #f4f6ff; --muted: #cdd5ea; --cyan: #46d7ff; --line: rgb(255 255 255 / 0.16); }
+* { box-sizing: border-box; margin: 0; }
+body {
+  font: 400 1.0625rem/1.6 'Inter Variable', 'Segoe UI', sans-serif; color: var(--text); min-height: 100vh;
+  background:
+    radial-gradient(60rem 38rem at 8% 0, rgb(88 70 255 / 0.42), transparent 70%),
+    radial-gradient(50rem 34rem at 102% 16rem, rgb(0 176 220 / 0.2), transparent 70%),
+    radial-gradient(56rem 40rem at 95% 100%, rgb(190 50 170 / 0.24), transparent 70%), var(--bg);
+}
