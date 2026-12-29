@@ -52,7 +52,11 @@ fn graphics_lost() {
     let Some((n, wait)) = next_try(before, STARTED.get().map_or(Duration::ZERO, |t| t.elapsed())) else { return };
     std::thread::sleep(wait);
     let hidden = tray::hidden() || FLAGS.get().is_some_and(|f| f.hidden.load(Relaxed));
+    #[cfg(all(windows, feature = "store"))]
+    { let mut args = vec![LOST; n]; args.extend(hidden.then_some(STARTUP)); if store::again(&args) { tray::quit(); } }
+    #[cfg(not(all(windows, feature = "store")))]
     let Ok(exe) = std::env::current_exe() else { return };
+    #[cfg(not(all(windows, feature = "store")))]
     if std::process::Command::new(exe).args(vec![LOST; n]).args(hidden.then_some(STARTUP)).spawn().is_ok() { tray::quit(); }
 }
 

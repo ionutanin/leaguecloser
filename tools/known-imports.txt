@@ -58,6 +58,7 @@ kernel32.dll!CreateToolhelp32Snapshot
 kernel32.dll!CreateWaitableTimerExW
 kernel32.dll!DeleteCriticalSection
 kernel32.dll!DeleteFileW
+kernel32.dll!DeleteProcThreadAttributeList
 kernel32.dll!DuplicateHandle
 kernel32.dll!EncodePointer
 kernel32.dll!EnterCriticalSection
@@ -127,6 +128,7 @@ kernel32.dll!InitOnceBeginInitialize
 kernel32.dll!InitOnceComplete
 kernel32.dll!InitializeCriticalSection
 kernel32.dll!InitializeCriticalSectionAndSpinCount
+kernel32.dll!InitializeProcThreadAttributeList
 kernel32.dll!InitializeSListHead
 kernel32.dll!IsDebuggerPresent
 kernel32.dll!IsProcessorFeaturePresent
@@ -181,6 +183,7 @@ kernel32.dll!TlsGetValue
 kernel32.dll!TlsSetValue
 kernel32.dll!UnhandledExceptionFilter
 kernel32.dll!UnmapViewOfFile
+kernel32.dll!UpdateProcThreadAttribute
 kernel32.dll!VirtualProtect
 kernel32.dll!VirtualQuery
 kernel32.dll!WaitForSingleObject

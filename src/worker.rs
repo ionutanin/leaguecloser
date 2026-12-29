@@ -140,7 +140,7 @@ pub fn run(rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, flags: Arc<Flags>, log:
         // The window shows this, but nobody sees that while it is hidden.
         if hidden { for i in (0..N).filter(|i| swept[*i]) {
             let left: Vec<_> = results.iter().filter(|r| r.1 == i && running.contains(&r.0)).filter_map(|r| r.2.err()).collect();
-            if left.contains(&sys::EndError::Denied) { tray::notify(&format!("{} could not be closed, because it is running as administrator. Open League Closer and choose Restart as administrator.", APPS[i].name)); }
+            if left.contains(&sys::EndError::Denied) { tray::notify(&format!("{} could not be closed, because it is running as administrator. {}.", APPS[i].name, if crate::STORE { "Close it in its own window or in Task Manager" } else { "Open League Closer and choose Restart as administrator" })); }
             else if !left.is_empty() { tray::notify(&format!("Some {} processes could not be closed. Open League Closer to see which.", APPS[i].name)); }
         } }
         let in_match = now.iter().any(|p| p.risky);

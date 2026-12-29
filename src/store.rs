@@ -21,17 +21,29 @@ extern "system" {
 const TASK: &str = "LeagueCloserStartup";
 /// Windows' StartupTaskState: 0 off, 1 switched off by the user in Windows, 2 on, 3 and 4 off or on by a company. -1 is not known.
 static STATE: AtomicI32 = AtomicI32::new(-1);
+/// What the user clicked and did not get: 1 on, 0 off, -1 nothing.
+static WANT: AtomicI32 = AtomicI32::new(-1);
 fn is_on(state: i32) -> bool { matches!(state, 2 | 4) }
-/// Only the user can switch it on again, in Settings.
-fn is_blocked(state: i32) -> bool { matches!(state, 1 | 3) }
+/// Why the switch is not where the user wanted it. None once it is, also when that was done in Settings.
+fn why(state: i32, want: i32) -> Option<&'static str> {
+    if want < 0 || is_on(state) == (want == 1) { return None; }
+    Some(match state {
+        1 => "Windows has this switched off. Switch it on in Settings, under Apps, Startup",
+        3 | 4 => "Your organization decides what starts with Windows on this PC",
+        _ => crate::ui::NO_AUTOSTART,
+    })
+}
 
 /// What was last heard from Windows, so it costs nothing to ask in every frame.
 pub fn starts_with_windows() -> bool { is_on(STATE.load(Relaxed)) }
-pub fn autostart_blocked() -> bool { is_blocked(STATE.load(Relaxed)) }
+pub fn trouble() -> Option<&'static str> { why(STATE.load(Relaxed), WANT.load(Relaxed)) }
+/// Windows answers later, so what goes wrong is in `trouble`.
 pub fn autostart(on: bool) -> bool { crate::tray::startup(Some(on)); true }
+pub fn autostart_blocked() -> bool { false }
 /// It may have been switched in Windows meanwhile.
 pub fn look() { crate::tray::startup(None); }
-pub fn autostart_unblock() { if autostart_blocked() { crate::tray::show_startup(); } }
+/// After the user switched it off in Windows, only they can switch it on again, in Settings.
+pub fn autostart_unblock() { if STATE.load(Relaxed) == 1 { crate::tray::show_startup(); } }
 
 type Obj = *mut c_void;
 /// Lets go of the object at the end.
@@ -84,7 +96,39 @@ pub fn update(want: Option<bool>) {
         }
         number(&task, 8)
     });
-    STATE.store(s.unwrap_or(-1), Relaxed);
+    // No answer says nothing new about the switch.
+    if let Some(s) = s { STATE.store(s, Relaxed); }
+    if let Some(on) = want { WANT.store(on as i32, Relaxed); }
+    // Forgotten once it is right, so switching it later in Windows brings no message.
+    if trouble().is_none() { WANT.store(-1, Relaxed); }
+}
+
+/// Starts this app again inside its package. Windows starts it outside otherwise, where it finds neither its settings
+/// nor its startup switch.
+pub fn again(args: &[&str]) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::{Foundation::CloseHandle, System::Threading::*};
+    let Ok(exe) = std::env::current_exe() else { return false };
+    let app: Vec<u16> = exe.as_os_str().encode_wide().chain([0]).collect();
+    let mut cmd: Vec<u16> = [34].into_iter().chain(exe.as_os_str().encode_wide()).chain([34]).chain(args.iter().flat_map(|a| [32].into_iter().chain(a.encode_utf16()))).chain([0]).collect();
+    unsafe {
+        let mut size = 0;
+        InitializeProcThreadAttributeList(null_mut(), 1, 0, &mut size);
+        // Numbers, not bytes, because Windows wants it aligned.
+        let mut room = vec![0usize; size.div_ceil(size_of::<usize>())];
+        let list = room.as_mut_ptr().cast();
+        if size == 0 || InitializeProcThreadAttributeList(list, 1, 0, &mut size) == 0 { return false; }
+        let inside = 4_u32; // PROCESS_CREATION_DESKTOP_APP_BREAKAWAY_OVERRIDE
+        let mut si: STARTUPINFOEXW = std::mem::zeroed();
+        si.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+        si.lpAttributeList = list;
+        let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
+        let ok = UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY as usize, (&inside as *const u32).cast(), 4, null_mut(), std::ptr::null()) != 0
+            && CreateProcessW(app.as_ptr(), cmd.as_mut_ptr(), std::ptr::null(), std::ptr::null(), 0, EXTENDED_STARTUPINFO_PRESENT, std::ptr::null(), std::ptr::null(), &si.StartupInfo, &mut pi) != 0;
+        DeleteProcThreadAttributeList(list);
+        if ok { CloseHandle(pi.hProcess); CloseHandle(pi.hThread); }
+        ok
+    }
 }
 /// Windows started it at sign-in, so it goes straight to the tray. The Store version gets no `--startup`.
 pub fn at_sign_in() -> bool {
@@ -96,11 +140,17 @@ mod tests {
     use super::*;
     #[test]
     fn states() {
-        for (s, on, blocked) in [(-1, false, false), (0, false, false), (1, false, true), (2, true, false), (3, false, true), (4, true, false)] { assert_eq!((is_on(s), is_blocked(s)), (on, blocked), "{s}"); }
+        for (s, on) in [(-1, false), (0, false), (1, false), (2, true), (3, false), (4, true)] { assert_eq!(is_on(s), on, "{s}"); }
+    }
+    #[test]
+    fn says_what_did_not_work() {
+        for s in -1..=4 { assert_eq!(why(s, -1), None, "{s}"); }
+        for (s, want) in [(2, 1), (4, 1), (0, 0), (1, 0), (3, 0), (-1, 0)] { assert_eq!(why(s, want), None, "{s} {want}"); }
+        for (s, want, says) in [(1, 1, "Settings"), (3, 1, "organization"), (4, 0, "organization"), (0, 1, "not allow"), (-1, 1, "not allow"), (2, 0, "not allow")] { assert!(why(s, want).unwrap().contains(says), "{s} {want}"); }
     }
     /// Without a package Windows says no. That must neither crash nor count as on.
     #[test]
-    fn outside_the_store() { assert!(!at_sign_in()); update(None); assert!(!starts_with_windows() && !autostart_blocked()); }
+    fn outside_the_store() { assert!(!at_sign_in()); update(None); assert!(!starts_with_windows() && trouble().is_none()); update(Some(true)); assert!(trouble().is_some()); }
     #[test]
     fn the_manifest_knows_the_task() { assert!(include_str!("../store/AppxManifest.xml").contains(&format!("TaskId=\"{TASK}\""))); }
 }

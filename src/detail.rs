@@ -94,7 +94,7 @@ fn diagnose(d: &Detail) -> Vec<Finding> {
     if d.pc_cpu.unwrap_or(0.0) >= 95.0 { add(Level::Warn, "PC CPU is full", "Every core is busy, so this process may be waiting for its turn.".into()); }
     if d.p.handles >= 10_000 { add(Level::Warn, "Unusually many open handles", format!("{} are open, which can point to a leak.", d.p.handles)); }
     match d.p.can_end {
-        Some(sys::EndError::Denied) => add(Level::Warn, "Windows will not let this app end it", "Access is denied. It is usually running as administrator or is protected. Restarting League Closer as administrator may help.".into()),
+        Some(sys::EndError::Denied) => add(Level::Warn, "Windows will not let this app end it", format!("Access is denied. It is usually running as administrator or is protected. {}.", if crate::STORE { "You can close it in its own window or in Task Manager" } else { "Restarting League Closer as administrator may help" })),
         Some(sys::EndError::Failed(c)) => add(Level::Warn, "Cannot be opened for ending", format!("Windows returned error {c}.")),
         None => {}
     }

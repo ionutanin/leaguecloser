@@ -13,7 +13,7 @@ use std::sync::{atomic::{AtomicU32, Ordering::Relaxed}, mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const VERSION: &str = concat!("v", env!("CARGO_PKG_VERSION"));
-pub const NO_AUTOSTART: &str = if crate::STORE { "Windows has this switched off. Switch it on in Settings, under Apps, Startup" } else { "Windows did not allow changing what starts with it" };
+pub const NO_AUTOSTART: &str = "Windows did not allow changing what starts with it";
 const PANE: f32 = 420.0;
 /// The list needs this much. With less left next to the side panel, the panel takes the whole window.
 const LIST: f32 = 500.0;
@@ -459,7 +459,11 @@ impl App {
                 ui.add_space(4.0);
             }
         }
-        for n in v.apps.iter().enumerate().filter(|(i, _)| mine(*i)).filter_map(|(_, a)| a.note.as_deref()).chain(self.s.trouble.filter(|_| page.is_none())) {
+        #[cfg(all(windows, feature = "store"))]
+        let startup = crate::store::trouble();
+        #[cfg(not(all(windows, feature = "store")))]
+        let startup = None;
+        for n in v.apps.iter().enumerate().filter(|(i, _)| mine(*i)).filter_map(|(_, a)| a.note.as_deref()).chain(self.s.trouble.or(startup).filter(|_| page.is_none())) {
             ui.add(Label::new(RichText::new(n).font(reg(13.0)).color(RED)).wrap());
             ui.add_space(4.0);
         }
