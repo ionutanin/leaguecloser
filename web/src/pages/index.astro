@@ -9,6 +9,7 @@ import Logo from '../components/Logo.astro';
 import scan from '../scan.json';
 
 const code = 'https://github.com/ionutanin/leaguecloser';
+const store = 'https://apps.microsoft.com/detail/9N5BMR1PFG7G';
 const report = `https://www.virustotal.com/gui/file/${scan.sha256}`;
 const found = scan.alarms.length;
 const who = new Intl.ListFormat('en-GB').format(scan.alarms);
@@ -20,12 +21,17 @@ const does = [
   ['Know when the disk is full', 'Free space on every drive, with a warning before a game runs out of room and stalls.'],
   ['Light enough to forget', 'It waits near the clock and uses next to nothing there.'],
 ];
-// Every line here must stay true for the app and for the server.
+// What differs is decided in src/store.rs and store/AppxManifest.xml.
+const ways = [
+  ['From the Microsoft Store', 'The easiest way. Microsoft signs it, so there is no Windows warning, and the Store keeps it up to date. It cannot close programs that run as administrator, and shows letters instead of the League and Mobalytics logos.'],
+  ['As an .exe from this website', 'One file, nothing to install. It updates itself when you click, and can close programs that run as administrator after Windows asks you. Windows may warn at the first start.'],
+];
+// Every line here must stay true for the app, for the Store version and for the server.
 const safe = [
   ['The app collects no data', 'No account, no ads, no tracking. What it sees on your PC is never sent anywhere.'],
   ['Your history stays with you', 'Your settings and the list of games and apps that froze are saved only on your own PC.'],
-  ['It goes online for one thing', 'It asks this website for a newer version, over an encrypted connection.'],
-  ['Updates are checked', 'Each one carries a digital signature. If it does not match, the app refuses the update.'],
+  ['It goes online for one thing', 'The .exe asks this website for a newer version, over an encrypted connection. The Store version never goes online.'],
+  ['Updates are checked', 'The Store checks its own. Each update of the .exe carries a digital signature, and if it does not match, the app refuses it.'],
 ];
 // The newest first. The same as in CHANGELOG.md.
 const news = [
@@ -54,8 +60,11 @@ const news = [
           <Image class="icon" src={icon} alt="" width={72} height={72} loading="eager" />
           <h1>League Closer</h1>
           <p class="lead">{about}</p>
-          <a class="get" id="get" href="/LeagueCloser.exe" download>Download for Windows</a>
-          <p class="facts" id="facts">Windows 10 and 11, 64&#8209;bit. One file, nothing to install. No account, no ads, no tracking.</p>
+          <div class="ways">
+            <a class="get" href={store}>Get it from Microsoft Store</a>
+            <a class="get other" id="get" href="/LeagueCloser.exe" download>Download the .exe</a>
+          </div>
+          <p class="facts" id="facts">Windows 10 and 11, 64&#8209;bit. Free, no ads, no tracking.</p>
           <ul class="proof">
             <li><a href="#safe"><Logo name="shield" />Private, signed updates</a></li>
             <li><a href={code}><Logo name="github" />Source code on GitHub</a></li>
@@ -72,8 +81,16 @@ const news = [
         </dl>
       </section>
 
+      <section aria-labelledby="which">
+        <h2 id="which">Two ways to get it</h2>
+        <dl>
+          {ways.map(([what, how]) => <div><dt>{what}</dt><dd>{how}</dd></div>)}
+        </dl>
+        <p class="note">Only one of them runs at a time. If you change from one to the other, remove the old one first.</p>
+      </section>
+
       <section aria-labelledby="first">
-        <h2 id="first">The first start</h2>
+        <h2 id="first">The first start of the .exe</h2>
         <ol>
           <li>Put the file where you want to keep it, then open it.</li>
           <li>Windows may say that it protected your PC. It says this about new apps that few people have downloaded yet, not because it found something. Choose <strong>More info</strong>, then <strong>Run anyway</strong>.</li>
@@ -98,15 +115,15 @@ const news = [
 
       <section aria-labelledby="scan">
         <h2 id="scan">What virus scanners say</h2>
-        <p>VirusTotal checks a file with many scanners at once. For version {scan.version}, on {scan.date}, {scan.scanners - found} of {scan.scanners} found nothing.{found > 0 && ` ${found} raised an alarm: ${who}.`}</p>
+        <p>This is about the .exe from this website. The Store version is a different file. VirusTotal checks a file with many scanners at once. For version {scan.version}, on {scan.date}, {scan.scanners - found} of {scan.scanners} found nothing.{found > 0 && ` ${found} raised an alarm: ${who}.`}</p>
         {found > 0 && <p>We believe {found > 1 ? 'these alarms are' : 'this alarm is'} wrong.{scan.reported && ` We reported ${scan.reported}.`} The app is new, few people have it, and it does things that harmful programs do too: it closes other programs, can start with Windows, and updates itself. You do not have to take our word for it: the code shows what each of these does.</p>}
         <p class="links"><a class="link" href={report}><Logo name="virustotal" />Open the full report</a></p>
       </section>
 
       <section aria-labelledby="check">
         <h2 id="check">Is your file the original?</h2>
-        <p>Only download League Closer from this website. We do not offer it anywhere else.</p>
-        <p>To check a file, open PowerShell and type <code>Get-FileHash</code>, a space and the file. The result must be the same as here.</p>
+        <p>Only get League Closer from the <a href={store}>Microsoft Store</a> or from this website. We do not offer it anywhere else.</p>
+        <p>To check an .exe from here, open PowerShell and type <code>Get-FileHash</code>, a space and the file. The result must be the same as here.</p>
         <p class="sum" id="sum" hidden>SHA-256 of this version: <code></code></p>
       </section>
 
@@ -118,8 +135,8 @@ const news = [
       <section aria-labelledby="more">
         <h2 id="more">Questions</h2>
         <details><summary>What does my PC need?</summary><p>Windows 10 or 11, 64&#8209;bit, and a graphics driver with OpenGL, which nearly every PC has. Nothing else has to be installed.</p></details>
-        <details><summary>How do I remove it?</summary><p>Switch off <strong>Start with Windows</strong> in the app, choose <strong>Quit</strong> from its icon near the clock, then delete the file and the shortcut. Settings and history are in <code>%LOCALAPPDATA%\LeagueCloser</code>, which you can delete too.</p></details>
-        <details><summary>Does it need administrator rights?</summary><p>No. Only if a program you want to close runs as administrator, the app offers to restart with those rights, and Windows asks you first.</p></details>
+        <details><summary>How do I remove it?</summary><p>From the Store: uninstall it in Windows, and everything goes with it. The .exe: switch off <strong>Start with Windows</strong> in the app, choose <strong>Quit</strong> from its icon near the clock, then delete the file and the shortcut. Settings and history are in <code>%LOCALAPPDATA%\LeagueCloser</code>, which you can delete too.</p></details>
+        <details><summary>Does it need administrator rights?</summary><p>No. Only if a program you want to close runs as administrator, the .exe offers to restart with those rights, and Windows asks you first. The Store version never asks for them, so it cannot close such a program.</p></details>
         <details><summary>What does it cost?</summary><p>Nothing.</p></details>
       </section>
 
@@ -143,7 +160,7 @@ const news = [
         try {
           const { version, size, sha256 } = await (await fetch('/latest.json', { cache: 'no-cache' })).json();
           if (!/^\d+(\.\d+){2}$/.test(version) || !(size > 0) || !/^[0-9a-f]{64}$/.test(sha256)) return;
-          facts.textContent = `Version ${version}, ${(size / 1048576).toFixed(1)} MB. ${always}`;
+          facts.textContent = `${always} The .exe is version ${version}, ${(size / 1048576).toFixed(1)} MB.`;
           // So an older download in the same folder is not opened by mistake.
           get.download = `LeagueCloser-${version}.exe`;
           sum.querySelector('code')!.textContent = sha256;
@@ -166,11 +183,14 @@ const news = [
   h1 { font-size: clamp(2.5rem, 6vw, 3.75rem); line-height: 1.05; letter-spacing: -0.035em; font-weight: 650; margin-top: 1.25rem; text-wrap: balance; }
   h2 { font-size: 1.5rem; line-height: 1.25; letter-spacing: -0.02em; font-weight: 600; margin-bottom: 1.25rem; }
   .lead { font-size: 1.1875rem; color: var(--muted); margin-top: 1.1rem; max-width: 34rem; }
+  .ways { display: flex; flex-wrap: wrap; gap: 0.75rem; margin-top: 2rem; }
   .get {
-    display: inline-block; margin-top: 2rem; padding: 0.95rem 1.9rem; border-radius: 999px; font-weight: 600; font-size: 1.125rem;
+    display: inline-block; border: 1px solid var(--cyan); padding: 0.95rem 1.9rem; border-radius: 999px; font-weight: 600; font-size: 1.125rem;
     color: #051019; background: var(--cyan); text-decoration: none; transition: background-color 0.15s;
   }
   .get:hover { background: #8be7ff; }
+  .get.other { color: var(--text); background: rgb(12 15 32 / 0.55); }
+  .get.other:hover { background: rgb(40 50 90 / 0.7); }
   .get:focus-visible { outline: 3px solid #ffcd6e; outline-offset: 4px; }
   .facts { margin-top: 0.95rem; font-size: 0.9375rem; color: var(--muted); min-height: 3em; }
   .proof { list-style: none; padding: 0; margin-top: 1.25rem; display: flex; flex-wrap: wrap; gap: 0.6rem; }
@@ -196,6 +216,7 @@ const news = [
   strong { color: var(--text); font-weight: 600; }
   section > p { max-width: 44rem; }
   section > p + p { margin-top: 0.75rem; }
+  section > p a { color: var(--text); text-underline-offset: 0.2em; }
   section > .links { margin-top: 1.25rem; }
   .sum { margin-top: 1rem; font-size: 0.875rem; }
   .note { margin-top: 1.75rem; font-size: 0.9375rem; }
